@@ -1,0 +1,43 @@
+"use client";
+
+import React from "react";
+import { Work } from "@/types/work";
+import { CompletionBadge } from "@/components/works/CompletionBadge";
+import { Button } from "@/components/ui/Button";
+import { CheckCircleIcon } from "@/components/ui/Icons";
+
+interface CompletionActionProps {
+  work: Work;
+  onRequestComplete: (work: Work) => void;
+  compact?: boolean;
+}
+
+export function CompletionAction({
+  work,
+  onRequestComplete,
+  compact = false,
+}: CompletionActionProps) {
+  if (work.completionStatus === "complete") {
+    return <CompletionBadge completionStatus="complete" />;
+  }
+
+  return (
+    <div
+      className={`flex items-center gap-2 ${
+        compact ? "justify-between w-full" : "flex-wrap"
+      }`}
+    >
+      <CompletionBadge completionStatus="pending" />
+      <Button
+        variant="primary"
+        size="sm"
+        onClick={() => onRequestComplete(work)}
+        aria-label={`Mark ${work.companyName} work as complete`}
+        className="h-7 px-2.5 text-xs"
+      >
+        <CheckCircleIcon className="h-3.5 w-3.5" />
+        <span>Complete</span>
+      </Button>
+    </div>
+  );
+}
