@@ -180,8 +180,8 @@ export function validateCreateWorkInput(
 ): ValidationErrors {
   const errors: ValidationErrors = {};
 
-  if (!input.companyName.trim()) {
-    errors.companyName = "Company name is required.";
+  if (!input.companyId.trim()) {
+    errors.companyId = "Please select a registered company.";
   }
 
   if (!input.description.trim()) {
@@ -214,14 +214,20 @@ export function createNewWork(input: CreateWorkInput): Work {
   const now = new Date().toISOString();
   return {
     id: generateWorkId(),
-    companyName: input.companyName.trim(),
+    companyId: input.companyId,
+    companyName: "",
     description: input.description.trim(),
     todoDate: input.todoDate.trim(),
     completionStatus: "pending",
     status: "under_process",
+    created_date: now,
+    updated_date: now,
+    created_by: "",
+    latest_updated_by: "",
     createdAt: now,
     updatedAt: now,
     completedAt: null,
+    completed_by: null,
   };
 }
 
@@ -253,8 +259,8 @@ export function sortWorks(works: Work[]): Work[] {
     if (a.todoDate !== b.todoDate) {
       return b.todoDate.localeCompare(a.todoDate);
     }
-    const timeA = Date.parse(a.createdAt) || 0;
-    const timeB = Date.parse(b.createdAt) || 0;
+    const timeA = Date.parse(a.created_date || a.createdAt || "") || 0;
+    const timeB = Date.parse(b.created_date || b.createdAt || "") || 0;
     if (timeB !== timeA) {
       return timeB - timeA;
     }
@@ -292,7 +298,10 @@ export function filterAndSortWorks(
       return false;
     }
 
-    // 3. Company filter (exact match, case-insensitive)
+    // 3. Company filter
+    if (filters.companyId && work.companyId !== filters.companyId) {
+      return false;
+    }
     if (companyLower && work.companyName.trim().toLowerCase() !== companyLower) {
       return false;
     }

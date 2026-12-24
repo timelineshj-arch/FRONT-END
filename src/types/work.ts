@@ -8,22 +8,47 @@ export type WorkStatus =
 
 export interface Work {
   id: string;
+  legacyClientId?: string | null;
+  companyId: string;
   companyName: string;
   description: string;
-  /** Local calendar date in YYYY-MM-DD format to avoid timezone shifts */
+  /** Local calendar date in YYYY-MM-DD format */
   todoDate: string;
   completionStatus: CompletionStatus;
   status: WorkStatus;
-  /** ISO 8601 timestamp */
-  createdAt: string;
-  /** ISO 8601 timestamp */
-  updatedAt: string;
-  /** ISO 8601 timestamp when marked complete */
   completedAt?: string | null;
+  completed_by?: string | null;
+  created_date: string;
+  updated_date: string;
+  created_by: string;
+  latest_updated_by: string;
+  /** Compatibility aliases for legacy localStorage migration */
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface WorkHistoryItem {
+  id: string;
+  workId: string;
+  action:
+    | "CREATED"
+    | "UPDATED"
+    | "COMPLETED"
+    | "STATUS_CHANGED"
+    | "DELETED"
+    | "MIGRATED";
+  oldValues: Record<string, unknown> | null;
+  newValues: Record<string, unknown> | null;
+  performedByAdminId: string | null;
+  performedByEmail: string;
+  created_date: string;
+  updated_date: string;
+  created_by: string;
+  latest_updated_by: string;
 }
 
 export interface CreateWorkInput {
-  companyName: string;
+  companyId: string;
   description: string;
   todoDate: string;
 }
@@ -32,6 +57,7 @@ export type DateViewMode = "today" | "date" | "all";
 
 export interface WorkFilterState {
   search: string;
+  companyId: string;
   companyName: string;
   dateFilter: string;
   completionStatus: CompletionStatus | "";
@@ -39,6 +65,7 @@ export interface WorkFilterState {
 }
 
 export interface ValidationErrors {
+  companyId?: string;
   companyName?: string;
   description?: string;
   todoDate?: string;

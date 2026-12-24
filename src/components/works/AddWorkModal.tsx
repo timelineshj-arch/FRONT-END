@@ -1,28 +1,35 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { CreateWorkInput, ValidationErrors } from "@/types/work";
+import Link from "next/link";
+import { Building2, ChevronDown, Plus, Search, X } from "lucide-react";
+import { CreateWorkInput, ValidationErrors, Work } from "@/types/work";
+import { CompanyOption } from "@/types/system";
 import { validateCreateWorkInput } from "@/lib/work-utils";
 import { getTodayLocalDate } from "@/lib/date-utils";
+import { parseApiError, pickUnmappedErrors } from "@/services/api";
 import { Button } from "@/components/ui/Button";
-import { BuildingIcon, CloseIcon } from "@/components/ui/Icons";
 import { StatusBadge } from "@/components/works/StatusBadge";
 import { CompletionBadge } from "@/components/works/CompletionBadge";
 
 interface AddWorkModalProps {
   open: boolean;
-  existingCompanies: string[];
+  companies: CompanyOption[];
+  canCreateCompany: boolean;
   defaultTodoDate: string;
+  editingWork?: Work | null;
   onClose: () => void;
-  onCreateWork: (input: CreateWorkInput) => void;
+  onSaveWork: (input: CreateWorkInput, workId?: string) => Promise<void>;
 }
 
 export function AddWorkModal({
   open,
-  existingCompanies,
+  companies,
+  canCreateCompany,
   defaultTodoDate,
+  editingWork,
   onClose,
-  onCreateWork,
+  onSaveWork,
 }: AddWorkModalProps) {
   if (!open) {
     return null;
@@ -30,53 +37,46 @@ export function AddWorkModal({
 
   return (
     <AddWorkModalContent
-      existingCompanies={existingCompanies}
+      companies={companies}
+      canCreateCompany={canCreateCompany}
       defaultTodoDate={defaultTodoDate}
+      editingWork={editingWork}
       onClose={onClose}
-      onCreateWork={onCreateWork}
+      onSaveWork={onSaveWork}
     />
   );
 }
 
-interface AddWorkModalContentProps {
-  existingCompanies: string[];
-  defaultTodoDate: string;
-  onClose: () => void;
-  onCreateWork: (input: CreateWorkInput) => void;
-}
-
 function AddWorkModalContent({
-  existingCompanies,
+  companies,
+  canCreateCompany,
   defaultTodoDate,
+  editingWork,
   onClose,
-  onCreateWork,
-}: AddWorkModalContentProps) {
-  const [companyName, setCompanyName] = useState("");
-  const [description, setDescription] = useState("");
+  onSaveWork,
+}: Omit<AddWorkModalProps, "open">) {
+  const isEdit = Boolean(editingWork);
+  const [companyId, setCompanyId] = useState(editingWork?.companyId ?? "");
+  const [companySearch, setCompanySearch] = useState("");
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [description, setDescription] = useState(
+    editingWork?.description ?? ""
+  );
   const [todoDate, setTodoDate] = useState(
-    () => defaultTodoDate || getTodayLocalDate()
+    () => editingWork?.todoDate || defaultTodoDate || getTodayLocalDate()
   );
   const [errors, setErrors] = useState<ValidationErrors>({});
-  const [showSuggestions, setShowSuggestions] = useState(false);
-  const [highlightedIndex, setHighlightedIndex] = useState(-1);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const submitLockRef = useRef(false);
-  const companyInputRef = useRef<HTMLInputElement>(null);
-  const comboboxContainerRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      companyInputRef.current?.focus();
-    }, 30);
-    return () => window.clearTimeout(timer);
-  }, []);
+  const dropdownContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        if (showSuggestions) {
-          setShowSuggestions(false);
+        if (dropdownOpen) {
+          setDropdownOpen(false);
         } else {
           onClose();
         }
@@ -84,80 +84,39 @@ function AddWorkModalContent({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [showSuggestions, onClose]);
+  }, [dropdownOpen, onClose]);
 
   useEffect(() => {
-    if (!showSuggestions) return;
+    if (!dropdownOpen) return;
     const handleClickOutside = (event: MouseEvent) => {
       if (
-        comboboxContainerRef.current &&
-        !comboboxContainerRef.current.contains(event.target as Node)
+        dropdownContainerRef.current &&
+        !dropdownContainerRef.current.contains(event.target as Node)
       ) {
-        setShowSuggestions(false);
+        setDropdownOpen(false);
       }
     };
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [showSuggestions]);
+  }, [dropdownOpen]);
 
-  const filteredSuggestions = useMemo(() => {
-    const query = companyName.trim().toLowerCase();
-    if (!query) {
-      return existingCompanies;
-    }
-    return existingCompanies.filter((company) =>
-      company.toLowerCase().includes(query)
-    );
-  }, [companyName, existingCompanies]);
+  const selectedCompany = useMemo(
+    () => companies.find((c) => c.id === companyId) ?? null,
+    [companies, companyId]
+  );
 
-  const selectCompanySuggestion = (company: string) => {
-    setCompanyName(company);
-    setShowSuggestions(false);
-    setHighlightedIndex(-1);
-    if (errors.companyName) {
-      setErrors((prev) => ({ ...prev, companyName: undefined }));
-    }
-  };
+  const filteredCompanies = useMemo(() => {
+    const q = companySearch.trim().toLowerCase();
+    if (!q) return companies;
+    return companies.filter((c) => c.name.toLowerCase().includes(q));
+  }, [companies, companySearch]);
 
-  const handleCompanyKeyDown = (
-    event: React.KeyboardEvent<HTMLInputElement>
-  ) => {
-    if (!showSuggestions || filteredSuggestions.length === 0) {
-      if (event.key === "ArrowDown" && existingCompanies.length > 0) {
-        setShowSuggestions(true);
-        setHighlightedIndex(0);
-      }
-      return;
-    }
-
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      setHighlightedIndex((prev) =>
-        prev < filteredSuggestions.length - 1 ? prev + 1 : 0
-      );
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      setHighlightedIndex((prev) =>
-        prev > 0 ? prev - 1 : filteredSuggestions.length - 1
-      );
-    } else if (event.key === "Enter" && highlightedIndex >= 0) {
-      event.preventDefault();
-      const chosen = filteredSuggestions[highlightedIndex];
-      if (chosen) {
-        selectCompanySuggestion(chosen);
-      }
-    }
-  };
-
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-
-    if (submitLockRef.current || isSubmitting) {
-      return;
-    }
+    if (submitLockRef.current || isSubmitting) return;
 
     const input: CreateWorkInput = {
-      companyName,
+      companyId,
       description,
       todoDate,
     };
@@ -170,9 +129,34 @@ function AddWorkModalContent({
 
     submitLockRef.current = true;
     setIsSubmitting(true);
+    setSubmitError(null);
     try {
-      onCreateWork(input);
+      await onSaveWork(input, editingWork?.id);
       onClose();
+    } catch (err) {
+      const parsed = parseApiError(err, "Failed to save work.");
+      const mappedErrors: ValidationErrors = {};
+      if (parsed.fieldErrors.companyId) {
+        mappedErrors.companyId = parsed.fieldErrors.companyId;
+      }
+      if (parsed.fieldErrors.description) {
+        mappedErrors.description = parsed.fieldErrors.description;
+      }
+      if (parsed.fieldErrors.todoDate) {
+        mappedErrors.todoDate = parsed.fieldErrors.todoDate;
+      }
+      setErrors(mappedErrors);
+      const unmapped = pickUnmappedErrors(parsed.fieldErrors, [
+        "companyId",
+        "description",
+        "todoDate",
+      ]);
+      if (
+        unmapped.length > 0 ||
+        Object.keys(mappedErrors).length === 0
+      ) {
+        setSubmitError(unmapped[0] ?? parsed.message);
+      }
     } finally {
       submitLockRef.current = false;
       setIsSubmitting(false);
@@ -189,131 +173,137 @@ function AddWorkModalContent({
       <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
 
       <div className="relative z-10 flex max-h-[90vh] w-full max-w-lg flex-col rounded-md border border-slate-200 bg-white shadow-xl">
-        {/* Modal Header */}
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
           <div>
             <h2
               id="add-work-modal-title"
               className="text-base font-semibold text-slate-900"
             >
-              Add New Work
+              {isEdit ? "Edit Work" : "Add New Work"}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Record a company task and assign a target to-do date.
+              Select a registered company and assign a target to-do date.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
-            aria-label="Close Add Work dialog"
+            aria-label="Close Work dialog"
           >
-            <CloseIcon className="h-4 w-4" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Form Body */}
         <form onSubmit={handleSubmit} noValidate className="overflow-y-auto p-5">
           <div className="space-y-4">
-            {/* 1. Company Name with suggestions */}
-            <div ref={comboboxContainerRef} className="relative">
-              <label
-                htmlFor="work-company-name"
-                className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-700"
-              >
+            {submitError && (
+              <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                {submitError}
+              </div>
+            )}
+
+            {/* 1. Searchable Registered Company Selector */}
+            <div ref={dropdownContainerRef} className="relative">
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-700">
                 Company Name
                 <span className="ml-0.5 text-rose-600" aria-hidden="true">
                   *
                 </span>
               </label>
-              <div className="relative">
-                <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
-                  <BuildingIcon className="h-4 w-4" />
-                </div>
-                <input
-                  ref={companyInputRef}
-                  id="work-company-name"
-                  type="text"
-                  value={companyName}
-                  onChange={(e) => {
-                    setCompanyName(e.target.value);
-                    setShowSuggestions(true);
-                    setHighlightedIndex(-1);
-                    if (errors.companyName) {
-                      setErrors((prev) => ({
-                        ...prev,
-                        companyName: undefined,
-                      }));
-                    }
-                  }}
-                  onFocus={() => {
-                    if (existingCompanies.length > 0) {
-                      setShowSuggestions(true);
-                    }
-                  }}
-                  onKeyDown={handleCompanyKeyDown}
-                  placeholder="Enter or select company name"
-                  autoComplete="off"
-                  role="combobox"
-                  aria-expanded={
-                    showSuggestions && filteredSuggestions.length > 0
-                  }
-                  aria-autocomplete="list"
-                  aria-controls="company-suggestions-listbox"
-                  aria-invalid={Boolean(errors.companyName)}
-                  className={`block w-full rounded-md border bg-white py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-2 focus:outline-offset-0 focus:outline-[#0284c7] ${
-                    errors.companyName
-                      ? "border-rose-500 focus:outline-rose-500"
-                      : "border-slate-300 hover:border-slate-400"
-                  }`}
-                />
-              </div>
 
-              {showSuggestions && filteredSuggestions.length > 0 && (
-                <ul
-                  id="company-suggestions-listbox"
-                  role="listbox"
-                  className="absolute z-20 mt-1 max-h-44 w-full overflow-y-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg"
-                >
-                  <li className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    Previously Entered Companies
-                  </li>
-                  {filteredSuggestions.map((company, index) => (
-                    <li
-                      key={company}
-                      role="option"
-                      aria-selected={highlightedIndex === index}
-                    >
-                      <button
-                        type="button"
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          selectCompanySuggestion(company);
-                        }}
-                        className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm cursor-pointer ${
-                          highlightedIndex === index
-                            ? "bg-slate-100 text-[#0f2440] font-medium"
-                            : "text-slate-700 hover:bg-slate-50"
-                        }`}
-                      >
-                        <BuildingIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                        <span className="truncate">{company}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+              <button
+                type="button"
+                onClick={() => setDropdownOpen((prev) => !prev)}
+                className={`flex w-full items-center justify-between rounded-md border bg-white px-3 py-2 text-left text-sm transition-colors cursor-pointer ${
+                  errors.companyId
+                    ? "border-rose-500"
+                    : "border-slate-300 hover:border-slate-400"
+                }`}
+                aria-expanded={dropdownOpen}
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <Building2 className="h-4 w-4 shrink-0 text-slate-400" />
+                  <span
+                    className={`truncate ${
+                      selectedCompany ? "text-slate-900" : "text-slate-400"
+                    }`}
+                  >
+                    {selectedCompany
+                      ? selectedCompany.name
+                      : "Select a registered company..."}
+                  </span>
+                </span>
+                <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+              </button>
+
+              {dropdownOpen && (
+                <div className="absolute z-20 mt-1 w-full rounded-md border border-slate-200 bg-white shadow-lg">
+                  <div className="border-b border-slate-200 p-2">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute top-2.5 left-2.5 h-3.5 w-3.5 text-slate-400" />
+                      <input
+                        type="text"
+                        autoFocus
+                        value={companySearch}
+                        onChange={(e) => setCompanySearch(e.target.value)}
+                        placeholder="Search registered companies..."
+                        className="block w-full rounded border border-slate-300 bg-slate-50 py-1.5 pr-2.5 pl-8 text-xs text-slate-900 focus:bg-white focus:outline-2 focus:outline-[#0284c7]"
+                      />
+                    </div>
+                  </div>
+
+                  {filteredCompanies.length === 0 ? (
+                    <div className="p-3 text-center text-xs text-slate-600 space-y-2">
+                      <p>
+                        Company not found. Please add the company in Company
+                        Management first.
+                      </p>
+                      {canCreateCompany && (
+                        <Link href="/companies" onClick={onClose}>
+                          <Button variant="secondary" size="sm">
+                            <Plus className="h-3.5 w-3.5" />
+                            <span>Add Company</span>
+                          </Button>
+                        </Link>
+                      )}
+                    </div>
+                  ) : (
+                    <ul className="max-h-48 overflow-y-auto py-1">
+                      {filteredCompanies.map((c) => (
+                        <li key={c.id}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCompanyId(c.id);
+                              setDropdownOpen(false);
+                              setCompanySearch("");
+                              if (errors.companyId) {
+                                setErrors((prev) => ({
+                                  ...prev,
+                                  companyId: undefined,
+                                }));
+                              }
+                            }}
+                            className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm cursor-pointer ${
+                              c.id === companyId
+                                ? "bg-slate-100 font-medium text-[#0f2440]"
+                                : "text-slate-700 hover:bg-slate-50"
+                            }`}
+                          >
+                            <Building2 className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                            <span className="truncate">{c.name}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               )}
 
-              {errors.companyName ? (
-                <p className="mt-1 text-xs text-rose-600">
-                  {errors.companyName}
-                </p>
-              ) : existingCompanies.length > 0 ? (
-                <p className="mt-1 text-xs text-slate-500">
-                  Type a new company name or select from previously entered
-                  companies.
-                </p>
-              ) : null}
+              {errors.companyId && (
+                <p className="mt-1 text-xs text-rose-600">{errors.companyId}</p>
+              )}
             </div>
 
             {/* 2. Work Description */}
@@ -352,7 +342,7 @@ function AddWorkModalContent({
               )}
             </div>
 
-            {/* 3. To-do Date & 4. Initial Status */}
+            {/* 3. To-do Date & 4. Initial State */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label
@@ -388,22 +378,23 @@ function AddWorkModalContent({
                 )}
               </div>
 
-              <div>
-                <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                  Initial State
-                </span>
-                <div className="flex min-h-[38px] flex-wrap items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5">
-                  <CompletionBadge completionStatus="pending" />
-                  <StatusBadge status="under_process" />
+              {!isEdit && (
+                <div>
+                  <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                    Initial State
+                  </span>
+                  <div className="flex min-h-[38px] flex-wrap items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5">
+                    <CompletionBadge completionStatus="pending" />
+                    <StatusBadge status="under_process" />
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Starts as Pending and Under Process automatically.
+                  </p>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-500">
-                  Starts as Pending and Under Process automatically.
-                </p>
-              </div>
+              )}
             </div>
           </div>
 
-          {/* Form Actions */}
           <div className="mt-6 flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 sm:flex-row sm:justify-end">
             <Button
               variant="secondary"
@@ -413,7 +404,11 @@ function AddWorkModalContent({
               Cancel
             </Button>
             <Button type="submit" variant="primary" disabled={isSubmitting}>
-              {isSubmitting ? "Adding..." : "Add Work"}
+              {isSubmitting
+                ? "Saving..."
+                : isEdit
+                  ? "Save Changes"
+                  : "Add Work"}
             </Button>
           </div>
         </form>

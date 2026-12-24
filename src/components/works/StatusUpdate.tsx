@@ -12,12 +12,14 @@ import { ChevronDownIcon, LockIcon } from "@/components/ui/Icons";
 
 interface StatusUpdateProps {
   work: Work;
+  canUpdateStatus?: boolean;
   onSelectNextStatus: (work: Work, nextStatus: WorkStatus) => void;
   compact?: boolean;
 }
 
 export function StatusUpdate({
   work,
+  canUpdateStatus = true,
   onSelectNextStatus,
   compact = false,
 }: StatusUpdateProps) {
@@ -49,6 +51,12 @@ export function StatusUpdate({
         <LockIcon className="h-3.5 w-3.5" />
         <span>Complete work first</span>
       </span>
+    );
+  }
+
+  if (!canUpdateStatus) {
+    return (
+      <span className="text-xs text-slate-400 select-none">No permission</span>
     );
   }
 

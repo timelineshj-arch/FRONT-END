@@ -1,12 +1,24 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import {
-  ClipboardListIcon,
-  CloseIcon,
-  PanelLeftCloseIcon,
-  PanelLeftOpenIcon,
-} from "@/components/ui/Icons";
+  Bell,
+  Building2,
+  ClipboardList,
+  KeyRound,
+  LayoutDashboard,
+  LogOut,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ShieldCheck,
+  UserCog,
+  Users,
+  X,
+} from "lucide-react";
+import { useAuth } from "@/context/AuthContext";
+import { Permission } from "@/lib/permissions";
 
 interface SidebarProps {
   collapsed: boolean;
@@ -15,12 +27,137 @@ interface SidebarProps {
   onCloseMobile: () => void;
 }
 
+interface NavItem {
+  label: string;
+  href: string;
+  icon: React.ComponentType<{ className?: string }>;
+  permission?: Permission;
+  superAdminOnly?: boolean;
+  badgeCount?: number;
+}
+
 export function Sidebar({
   collapsed,
   onToggleCollapse,
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
+  const pathname = usePathname();
+  const { admin, can, unreadNotificationsCount, logout } = useAuth();
+
+  const mainNavItems: NavItem[] = [
+    {
+      label: "Dashboard",
+      href: "/",
+      icon: LayoutDashboard,
+      permission: "dashboard.view",
+    },
+    {
+      label: "Company Management",
+      href: "/companies",
+      icon: Building2,
+      permission: "companies.view",
+    },
+    {
+      label: "Employee Management",
+      href: "/employees",
+      icon: Users,
+      permission: "employees.view",
+    },
+    {
+      label: "Work Tracker",
+      href: "/works",
+      icon: ClipboardList,
+      permission: "works.view",
+    },
+    {
+      label: "Notifications / Alerts",
+      href: "/notifications",
+      icon: Bell,
+      permission: "notifications.view",
+      badgeCount: unreadNotificationsCount,
+    },
+  ];
+
+  const adminNavItems: NavItem[] = [
+    {
+      label: "Admin Management",
+      href: "/admin/users",
+      icon: ShieldCheck,
+      superAdminOnly: true,
+    },
+    {
+      label: "My Profile",
+      href: "/profile",
+      icon: UserCog,
+    },
+    {
+      label: "Change Password",
+      href: "/profile?tab=password",
+      icon: KeyRound,
+    },
+  ];
+
+  const visibleMainItems = mainNavItems.filter(
+    (item) => !item.permission || can(item.permission)
+  );
+
+  const visibleAdminItems = adminNavItems.filter(
+    (item) => !item.superAdminOnly || admin?.role === "SUPER_ADMIN"
+  );
+
+  const isRouteActive = (href: string): boolean => {
+    const cleanHref = href.split("?")[0];
+    if (cleanHref === "/") {
+      return pathname === "/";
+    }
+    if (cleanHref === "/profile") {
+      return pathname === "/profile" && !href.includes("tab=password");
+    }
+    return pathname === cleanHref || pathname.startsWith(`${cleanHref}/`);
+  };
+
+  const renderLink = (item: NavItem, isCompact: boolean, isMobile: boolean) => {
+    const Icon = item.icon;
+    const active = isRouteActive(item.href);
+
+    return (
+      <Link
+        key={item.href}
+        href={item.href}
+        onClick={() => {
+          if (isMobile) onCloseMobile();
+        }}
+        title={item.label}
+        aria-current={active ? "page" : undefined}
+        className={`flex items-center gap-3 rounded-md text-sm font-medium transition-colors ${isCompact ? "justify-center px-2 py-2.5" : "px-3 py-2"
+          } ${active
+            ? "bg-white/14 text-white"
+            : "text-slate-200/85 hover:bg-white/8 hover:text-white"
+          }`}
+      >
+        <div className="relative shrink-0">
+          <Icon
+            className={`h-4 w-4 ${active ? "text-sky-300" : "text-slate-300"}`}
+          />
+          {isCompact && item.badgeCount && item.badgeCount > 0 ? (
+            <span className="absolute -top-1.5 -right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-sky-500 px-1 text-[9px] font-bold text-white">
+              {item.badgeCount > 99 ? "99+" : item.badgeCount}
+            </span>
+          ) : null}
+        </div>
+        {!isCompact && (
+          <span className="flex-1 truncate">{item.label}</span>
+        )}
+        {!isCompact && item.badgeCount && item.badgeCount > 0 ? (
+          <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-sky-500 px-1.5 text-[11px] font-semibold text-white">
+            {item.badgeCount > 99 ? "99+" : item.badgeCount}
+          </span>
+        ) : null}
+      </Link>
+    );
+  };
+
   const navContent = (isMobile: boolean) => {
     const isCompact = !isMobile && collapsed;
 
@@ -56,66 +193,98 @@ export function Sidebar({
               className="rounded-md p-1.5 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
               aria-label="Close navigation menu"
             >
-              <CloseIcon className="h-4 w-4" />
+              <X className="h-4 w-4" />
             </button>
           ) : (
             <button
               type="button"
               onClick={onToggleCollapse}
-              className="hidden lg:inline-flex rounded-md p-1.5 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+              className={`hidden lg:inline-flex ${isCompact ? "rotate-180" : ""} rounded-md p-1.5 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer`}
               aria-label="Collapse sidebar"
               title="Collapse sidebar"
             >
-              {isCompact ? <PanelLeftCloseIcon className="h-4 w-4 rotate-180" /> : <PanelLeftCloseIcon className="h-4 w-4" />}
+              <PanelLeftClose className="h-4 w-4" />
             </button>
           )}
         </div>
 
         {/* Navigation Links */}
         <nav
-          className="flex-1 space-y-1 px-2.5 py-4"
+          className="flex-1 space-y-5 overflow-y-auto px-2.5 py-4"
           aria-label="Main navigation"
         >
-          {!isCompact && (
-            <p className="mb-2 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Operations
-            </p>
-          )}
-          <a
-            href="#work-tracker"
-            onClick={(e) => {
-              e.preventDefault();
-              if (isMobile) onCloseMobile();
-            }}
-            className={`flex items-center gap-3 rounded-md bg-white/12 text-sm font-medium text-white transition-colors ${isCompact ? "justify-center px-2 py-2.5" : "px-3 py-2.5"
-              }`}
-            aria-current="page"
-            title="Work Tracker"
-          >
-            <ClipboardListIcon className="h-4 w-4 shrink-0 text-sky-300" />
-            {!isCompact && <span>Work Tracker</span>}
-          </a>
+          <div className="space-y-1">
+            {!isCompact && (
+              <p className="mb-2 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Operations
+              </p>
+            )}
+            {visibleMainItems.map((item) =>
+              renderLink(item, isCompact, isMobile)
+            )}
+          </div>
+
+          <div className="space-y-1 border-t border-white/10 pt-4">
+            {!isCompact && (
+              <p className="mb-2 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Administration
+              </p>
+            )}
+            {visibleAdminItems.map((item) =>
+              renderLink(item, isCompact, isMobile)
+            )}
+          </div>
         </nav>
 
-        {/* Bottom Collapse Toggle (when collapsed on desktop) / Subtle Footer */}
-        <div className="border-t border-white/10 p-3">
+        {/* Bottom Admin Info + Collapse/Logout */}
+        <div className="border-t border-white/10 p-3 space-y-2">
           {isCompact ? (
-            <button
-              type="button"
-              onClick={onToggleCollapse}
-              className="flex w-full items-center justify-center rounded-md p-2 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
-              aria-label="Expand sidebar"
-              title="Expand sidebar"
-            >
-              <PanelLeftOpenIcon className="h-4 w-4" />
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={onToggleCollapse}
+                className="flex w-full items-center justify-center rounded-md p-2 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                aria-label="Expand sidebar"
+                title="Expand sidebar"
+              >
+                <PanelLeftOpen className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void logout()}
+                className="flex w-full items-center justify-center rounded-md p-2 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                aria-label="Sign out"
+                title="Sign out"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            </>
           ) : (
-            <div className="px-1 text-[11px] leading-relaxed text-slate-300/80">
-              <p className="font-medium text-slate-200">
-                TIMELINE BUSINESSMEN SERVICES
-              </p>
-              <p className="mt-0.5 text-slate-400">Work Operations Portal</p>
-            </div>
+            <>
+              {admin && (
+                <div className="rounded-md bg-white/5 px-2.5 py-2 text-xs">
+                  <p className="truncate font-medium text-white">
+                    {admin.name}
+                  </p>
+                  <p className="truncate text-[11px] text-slate-300">
+                    {admin.email}
+                  </p>
+                  <p className="mt-0.5 text-[10px] font-semibold uppercase tracking-wider text-sky-300">
+                    {admin.role === "SUPER_ADMIN"
+                      ? "Super Admin"
+                      : "Normal Admin"}
+                  </p>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => void logout()}
+                className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <LogOut className="h-4 w-4 text-slate-300" />
+                <span>Sign Out</span>
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -124,7 +293,6 @@ export function Sidebar({
 
   return (
     <>
-      {/* Desktop Sidebar */}
       <aside
         className={`hidden lg:flex lg:shrink-0 lg:flex-col border-r border-slate-200 transition-[width] duration-150 ${collapsed ? "lg:w-16" : "lg:w-64"
           }`}
@@ -132,7 +300,6 @@ export function Sidebar({
         {navContent(false)}
       </aside>
 
-      {/* Mobile Drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-40 flex lg:hidden">
           <div
@@ -141,7 +308,7 @@ export function Sidebar({
             aria-hidden="true"
           />
           <aside
-            className="relative z-10 flex w-72 max-w-[80vw] flex-col shadow-xl"
+            className="relative z-10 flex w-72 max-w-[82vw] flex-col shadow-xl"
             aria-label="Mobile navigation"
           >
             {navContent(true)}

@@ -1,4 +1,4 @@
-import { CompletionStatus, Work, WorkStatus } from "@/types/work";
+import { CompletionStatus, WorkStatus } from "@/types/work";
 import {
   ALL_COMPLETION_STATUSES,
   ALL_WORK_STATUSES,
@@ -7,16 +7,21 @@ import { isValidIsoDate } from "@/lib/date-utils";
 
 const STORAGE_KEY = "timeline_work_track.works.v1";
 
-export interface StorageResult<T> {
-  data: T;
-  error: string | null;
+export interface LegacyLocalWork {
+  id: string;
+  companyName: string;
+  description: string;
+  todoDate: string;
+  completionStatus: CompletionStatus;
+  status: WorkStatus;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
 }
 
-/**
- * Validates and safely migrates stored work records from earlier schemas.
- * Missing completionStatus defaults to "pending" while preserving all existing fields.
- */
-export function normalizeWorkRecord(item: unknown): Work | null {
+export function normalizeLegacyWorkRecord(
+  item: unknown
+): LegacyLocalWork | null {
   if (typeof item !== "object" || item === null) {
     return null;
   }
@@ -62,66 +67,29 @@ export function normalizeWorkRecord(item: unknown): Work | null {
   };
 }
 
-/**
- * Loads works from localStorage safely, migrating legacy records and ignoring malformed entries.
- */
-export function loadWorksFromStorage(): StorageResult<Work[]> {
+export function loadLegacyWorksFromStorage(): LegacyLocalWork[] {
   if (typeof window === "undefined") {
-    return { data: [], error: null };
+    return [];
   }
 
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      return { data: [], error: null };
-    }
-
+    if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) {
-      return {
-        data: [],
-        error: "Stored work data format was invalid and has been reset.",
-      };
-    }
-
-    const migratedWorks: Work[] = [];
-    for (const entry of parsed) {
-      const normalized = normalizeWorkRecord(entry);
-      if (normalized) {
-        migratedWorks.push(normalized);
-      }
-    }
-
-    return { data: migratedWorks, error: null };
-  } catch (err) {
-    return {
-      data: [],
-      error:
-        err instanceof Error
-          ? `Unable to read saved works: ${err.message}`
-          : "Unable to read saved works from browser storage.",
-    };
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map(normalizeLegacyWorkRecord)
+      .filter((item): item is LegacyLocalWork => item !== null);
+  } catch {
+    return [];
   }
 }
 
-/**
- * Persists works to localStorage safely.
- */
-export function saveWorksToStorage(works: Work[]): StorageResult<boolean> {
-  if (typeof window === "undefined") {
-    return { data: false, error: null };
-  }
-
+export function clearLegacyWorksFromStorage(): void {
+  if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(works));
-    return { data: true, error: null };
-  } catch (err) {
-    return {
-      data: false,
-      error:
-        err instanceof Error
-          ? `Unable to save works: ${err.message}`
-          : "Unable to save works to browser storage.",
-    };
+    window.localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // ignore storage removal errors
   }
 }

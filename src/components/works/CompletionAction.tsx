@@ -8,12 +8,14 @@ import { CheckCircleIcon } from "@/components/ui/Icons";
 
 interface CompletionActionProps {
   work: Work;
+  canComplete?: boolean;
   onRequestComplete: (work: Work) => void;
   compact?: boolean;
 }
 
 export function CompletionAction({
   work,
+  canComplete = true,
   onRequestComplete,
   compact = false,
 }: CompletionActionProps) {
@@ -28,16 +30,18 @@ export function CompletionAction({
       }`}
     >
       <CompletionBadge completionStatus="pending" />
-      <Button
-        variant="primary"
-        size="sm"
-        onClick={() => onRequestComplete(work)}
-        aria-label={`Mark ${work.companyName} work as complete`}
-        className="h-7 px-2.5 text-xs"
-      >
-        <CheckCircleIcon className="h-3.5 w-3.5" />
-        <span>Complete</span>
-      </Button>
+      {canComplete && (
+        <Button
+          variant="primary"
+          size="sm"
+          onClick={() => onRequestComplete(work)}
+          aria-label={`Mark ${work.companyName} work as complete`}
+          className="h-7 px-2.5 text-xs"
+        >
+          <CheckCircleIcon className="h-3.5 w-3.5" />
+          <span>Complete</span>
+        </Button>
+      )}
     </div>
   );
 }

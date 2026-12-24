@@ -16,8 +16,16 @@ interface WorkListProps {
   selectedDate: string;
   filters: WorkFilterState;
   hasActiveFilters: boolean;
+  canCreate?: boolean;
+  canComplete?: boolean;
+  canUpdateStatus?: boolean;
+  canEdit?: boolean;
+  canDelete?: boolean;
   onRequestComplete: (work: Work) => void;
   onSelectNextStatus: (work: Work, nextStatus: WorkStatus) => void;
+  onViewHistory?: (work: Work) => void;
+  onEditWork?: (work: Work) => void;
+  onDeleteWork?: (work: Work) => void;
   onOpenAddWork: () => void;
   onClearFilters: () => void;
 }
@@ -31,15 +39,6 @@ function getEmptyStateCopy(params: {
 }) {
   const { totalWorksCount, viewMode, selectedDate, filters, hasActiveFilters } =
     params;
-
-  if (totalWorksCount === 0) {
-    return {
-      title: "No works added yet",
-      description:
-        "Add your first company work item to start tracking daily tasks and statuses.",
-      action: "add" as const,
-    };
-  }
 
   if (filters.search.trim().length > 0) {
     return {
@@ -77,6 +76,15 @@ function getEmptyStateCopy(params: {
     };
   }
 
+  if (totalWorksCount === 0) {
+    return {
+      title: "No works added yet",
+      description:
+        "Add your first company work item to start tracking daily tasks and statuses.",
+      action: "add" as const,
+    };
+  }
+
   return {
     title: "No works found",
     description: "No work records are available for the current selection.",
@@ -92,8 +100,16 @@ export function WorkList({
   selectedDate,
   filters,
   hasActiveFilters,
+  canCreate = true,
+  canComplete = true,
+  canUpdateStatus = true,
+  canEdit = false,
+  canDelete = false,
   onRequestComplete,
   onSelectNextStatus,
+  onViewHistory,
+  onEditWork,
+  onDeleteWork,
   onOpenAddWork,
   onClearFilters,
 }: WorkListProps) {
@@ -135,12 +151,12 @@ export function WorkList({
             <Button variant="secondary" onClick={onClearFilters}>
               Clear Filters
             </Button>
-          ) : (
+          ) : canCreate ? (
             <Button variant="primary" onClick={onOpenAddWork}>
               <PlusIcon className="h-4 w-4" />
               <span>Add Work</span>
             </Button>
-          )}
+          ) : null}
         </div>
       </div>
     );
@@ -148,7 +164,6 @@ export function WorkList({
 
   return (
     <div className="space-y-3">
-      {/* Subtle result count bar */}
       <div className="flex items-center justify-between px-0.5 text-xs text-slate-500">
         <span>
           Showing{" "}
@@ -159,21 +174,33 @@ export function WorkList({
         </span>
       </div>
 
-      {/* Desktop Table */}
       <WorkTable
         works={works}
+        canComplete={canComplete}
+        canUpdateStatus={canUpdateStatus}
+        canEdit={canEdit}
+        canDelete={canDelete}
         onRequestComplete={onRequestComplete}
         onSelectNextStatus={onSelectNextStatus}
+        onViewHistory={onViewHistory}
+        onEditWork={onEditWork}
+        onDeleteWork={onDeleteWork}
       />
 
-      {/* Mobile Cards */}
       <div className="grid grid-cols-1 gap-3 md:hidden">
         {works.map((work) => (
           <WorkCard
             key={work.id}
             work={work}
+            canComplete={canComplete}
+            canUpdateStatus={canUpdateStatus}
+            canEdit={canEdit}
+            canDelete={canDelete}
             onRequestComplete={onRequestComplete}
             onSelectNextStatus={onSelectNextStatus}
+            onViewHistory={onViewHistory}
+            onEditWork={onEditWork}
+            onDeleteWork={onDeleteWork}
           />
         ))}
       </div>

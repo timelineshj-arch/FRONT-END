@@ -7,6 +7,7 @@ import {
   WorkFilterState,
   WorkStatus,
 } from "@/types/work";
+import { CompanyOption } from "@/types/system";
 import {
   ALL_COMPLETION_STATUSES,
   ALL_WORK_STATUSES,
@@ -28,7 +29,7 @@ interface WorkFiltersProps {
   todayDate: string;
   selectedDate: string;
   filters: WorkFilterState;
-  companies: string[];
+  companies: CompanyOption[];
   hasActiveFilters: boolean;
   onChangeViewMode: (mode: DateViewMode) => void;
   onChangeSelectedDate: (date: string) => void;
@@ -52,15 +53,15 @@ export function WorkFilters({
   const datePickerRef = useRef<HTMLInputElement>(null);
 
   const activeFilterCount = [
-    filters.companyName,
+    filters.companyId,
     filters.dateFilter,
     filters.completionStatus,
     filters.status,
   ].filter(Boolean).length;
 
   const companyOptions = companies.map((company) => ({
-    value: company,
-    label: company,
+    value: company.id,
+    label: company.name,
   }));
 
   const completionOptions = ALL_COMPLETION_STATUSES.map((completion) => ({
@@ -82,32 +83,27 @@ export function WorkFilters({
 
   const renderFilterControls = () => (
     <>
-      {/* Company Filter */}
       <div className="min-w-0">
         <Select
           aria-label="Filter by company"
-          value={filters.companyName}
-          onChange={(e) => onChangeFilters({ companyName: e.target.value })}
+          value={filters.companyId}
+          onChange={(e) => onChangeFilters({ companyId: e.target.value })}
           options={companyOptions}
           placeholder="All Companies"
           className="h-9.5 py-1.5"
         />
       </div>
 
-      {/* Date Filter */}
       <div className="min-w-0">
-        <div className="relative">
-          <input
-            type="date"
-            aria-label="Filter by date"
-            value={filters.dateFilter}
-            onChange={(e) => onChangeFilters({ dateFilter: e.target.value })}
-            className="block h-9.5 w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 transition-colors hover:border-slate-400 focus:outline-2 focus:outline-offset-0 focus:outline-[#0284c7]"
-          />
-        </div>
+        <input
+          type="date"
+          aria-label="Filter by date"
+          value={filters.dateFilter}
+          onChange={(e) => onChangeFilters({ dateFilter: e.target.value })}
+          className="block h-9.5 w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 transition-colors hover:border-slate-400 focus:outline-2 focus:outline-offset-0 focus:outline-[#0284c7]"
+        />
       </div>
 
-      {/* Completion Status Filter */}
       <div className="min-w-0">
         <Select
           aria-label="Filter by completion status"
@@ -123,7 +119,6 @@ export function WorkFilters({
         />
       </div>
 
-      {/* Status Filter */}
       <div className="min-w-0">
         <Select
           aria-label="Filter by status"
@@ -141,7 +136,6 @@ export function WorkFilters({
 
   return (
     <div className="rounded-md border border-slate-200 bg-white p-4 shadow-xs">
-      {/* Row 1: Date / All Works View Selector */}
       <div className="flex flex-col gap-3 border-b border-slate-200 pb-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-2">
           <div
@@ -201,7 +195,6 @@ export function WorkFilters({
           )}
         </div>
 
-        {/* Active View Context Label */}
         <div className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
           <CalendarIcon className="h-3.5 w-3.5 text-[#0284c7]" />
           {viewMode === "today" && (
@@ -225,9 +218,7 @@ export function WorkFilters({
         </div>
       </div>
 
-      {/* Row 2: Search & Filter Controls */}
       <div className="mt-4 flex flex-col gap-3 xl:flex-row xl:items-center">
-        {/* Search Input + Mobile Filter Toggle */}
         <div className="flex flex-1 items-center gap-2">
           <div className="relative flex-1">
             <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
@@ -243,7 +234,6 @@ export function WorkFilters({
             />
           </div>
 
-          {/* Mobile Filter Drawer Trigger */}
           <Button
             variant="secondary"
             size="md"
@@ -262,12 +252,10 @@ export function WorkFilters({
           </Button>
         </div>
 
-        {/* Desktop Inline Filters */}
         <div className="hidden md:grid md:grid-cols-4 md:gap-2.5 xl:w-[620px] shrink-0">
           {renderFilterControls()}
         </div>
 
-        {/* Desktop Clear Filters */}
         {hasActiveFilters && (
           <Button
             variant="ghost"
@@ -281,7 +269,6 @@ export function WorkFilters({
         )}
       </div>
 
-      {/* Mobile Compact Filter Drawer */}
       {mobileFiltersOpen && (
         <div
           id="mobile-filter-drawer"

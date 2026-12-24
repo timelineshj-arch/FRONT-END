@@ -1,225 +1,198 @@
 "use client";
 
-import { useCallback, useMemo, useSyncExternalStore } from "react";
-import { CreateWorkInput, Work, WorkStatus } from "@/types/work";
-import { loadWorksFromStorage, saveWorksToStorage } from "@/lib/storage";
-import { getTodayLocalDate } from "@/lib/date-utils";
+import { useCallback, useEffect, useState } from "react";
 import {
-  canTransitionStatus,
-  createNewWork,
-  extractUniqueCompanies,
-  markWorkComplete,
-  transitionWorkStatus,
-} from "@/lib/work-utils";
+  CreateWorkInput,
+  DateViewMode,
+  Work,
+  WorkFilterState,
+  WorkStatus,
+} from "@/types/work";
+import { CompanyOption, PaginationMeta } from "@/types/system";
+import { workService } from "@/services/work.service";
+import { companyService } from "@/services/company.service";
+import { getApiErrorMessage } from "@/services/api";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 
-interface ActionResult {
-  ok: boolean;
-  work?: Work;
-  error?: string;
-}
+export function useWorks(params: {
+  viewMode: DateViewMode;
+  selectedDate: string;
+  filters: WorkFilterState;
+  page: number;
+  enabled: boolean;
+}) {
+  const [works, setWorks] = useState<Work[]>([]);
+  const [companies, setCompanies] = useState<CompanyOption[]>([]);
+  const [meta, setMeta] = useState<PaginationMeta>({
+    page: 1,
+    limit: 50,
+    total: 0,
+    totalPages: 1,
+  });
+  const [isLoaded, setIsLoaded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-interface WorksStoreSnapshot {
-  works: Work[];
-  storageError: string | null;
-  todayDate: string;
-  isLoaded: boolean;
-}
+  const debouncedSearch = useDebouncedValue(params.filters.search, 300);
+  const activeSelectedDate =
+    params.viewMode === "date" ? params.selectedDate : "";
 
-const SERVER_SNAPSHOT: WorksStoreSnapshot = {
-  works: [],
-  storageError: null,
-  todayDate: "",
-  isLoaded: false,
-};
-
-let clientSnapshot: WorksStoreSnapshot | null = null;
-const listeners = new Set<() => void>();
-
-function emitChange() {
-  for (const listener of listeners) {
-    listener();
-  }
-}
-
-function ensureClientSnapshot(): WorksStoreSnapshot {
-  if (clientSnapshot !== null) {
-    return clientSnapshot;
-  }
-  const result = loadWorksFromStorage();
-  clientSnapshot = {
-    works: result.data,
-    storageError: result.error,
-    todayDate: getTodayLocalDate(),
-    isLoaded: true,
-  };
-  return clientSnapshot;
-}
-
-function setClientSnapshot(next: WorksStoreSnapshot) {
-  clientSnapshot = next;
-  emitChange();
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-
-  const handleStorageEvent = (event: StorageEvent) => {
-    if (event.key && !event.key.startsWith("timeline_work_track.")) {
-      return;
+  const loadCompanies = useCallback(async () => {
+    try {
+      const list = await companyService.getDropdown();
+      setCompanies(list);
+    } catch {
+      // ignore if user lacks dropdown permission
     }
-    const refreshed = loadWorksFromStorage();
-    clientSnapshot = {
-      works: refreshed.data,
-      storageError: refreshed.error,
-      todayDate: getTodayLocalDate(),
-      isLoaded: true,
-    };
-    emitChange();
-  };
-
-  if (typeof window !== "undefined") {
-    window.addEventListener("storage", handleStorageEvent);
-  }
-
-  return () => {
-    listeners.delete(listener);
-    if (typeof window !== "undefined") {
-      window.removeEventListener("storage", handleStorageEvent);
-    }
-  };
-}
-
-function getSnapshot(): WorksStoreSnapshot {
-  return ensureClientSnapshot();
-}
-
-function getServerSnapshot(): WorksStoreSnapshot {
-  return SERVER_SNAPSHOT;
-}
-
-export function useWorks() {
-  const snapshot = useSyncExternalStore(
-    subscribe,
-    getSnapshot,
-    getServerSnapshot
-  );
-
-  const companies = useMemo(
-    () => extractUniqueCompanies(snapshot.works),
-    [snapshot.works]
-  );
-
-  const addWork = useCallback((input: CreateWorkInput): ActionResult => {
-    const current = ensureClientSnapshot();
-    const newWork = createNewWork(input);
-    const nextWorks = [newWork, ...current.works];
-    const saved = saveWorksToStorage(nextWorks);
-
-    setClientSnapshot({
-      works: nextWorks,
-      storageError: saved.error,
-      todayDate: current.todayDate || getTodayLocalDate(),
-      isLoaded: true,
-    });
-
-    return {
-      ok: true,
-      work: newWork,
-      error: saved.error ?? undefined,
-    };
   }, []);
 
-  const completeWork = useCallback((workId: string): ActionResult => {
-    const current = ensureClientSnapshot();
-    const target = current.works.find((item) => item.id === workId);
-
-    if (!target) {
-      return { ok: false, error: "Work item could not be found." };
+  const fetchWorks = useCallback(async () => {
+    if (!params.enabled) return;
+    setError(null);
+    try {
+      const res = await workService.list({
+        viewMode: params.viewMode,
+        selectedDate: activeSelectedDate || undefined,
+        search: debouncedSearch || undefined,
+        companyId: params.filters.companyId || undefined,
+        dateFilter: params.filters.dateFilter || undefined,
+        completionStatus: params.filters.completionStatus || undefined,
+        status: params.filters.status || undefined,
+        page: params.page,
+        limit: 50,
+      });
+      setWorks(res.items);
+      setMeta(res.meta);
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Unable to load works from server."));
+    } finally {
+      setIsLoaded(true);
     }
+  }, [
+    activeSelectedDate,
+    debouncedSearch,
+    params.enabled,
+    params.filters.companyId,
+    params.filters.completionStatus,
+    params.filters.dateFilter,
+    params.filters.status,
+    params.page,
+    params.viewMode,
+  ]);
 
-    if (target.completionStatus === "complete") {
-      return { ok: true, work: target };
-    }
-
-    const completedWork = markWorkComplete(target);
-    const nextWorks = current.works.map((item) =>
-      item.id === workId ? completedWork : item
-    );
-    const saved = saveWorksToStorage(nextWorks);
-
-    setClientSnapshot({
-      works: nextWorks,
-      storageError: saved.error,
-      todayDate: current.todayDate || getTodayLocalDate(),
-      isLoaded: true,
-    });
-
-    return {
-      ok: true,
-      work: completedWork,
-      error: saved.error ?? undefined,
+  useEffect(() => {
+    if (!params.enabled) return;
+    let active = true;
+    void companyService
+      .getDropdown()
+      .then((list) => {
+        if (active) setCompanies(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
     };
-  }, []);
+  }, [params.enabled]);
+
+  useEffect(() => {
+    if (!params.enabled) return;
+    let active = true;
+    void workService
+      .list({
+        viewMode: params.viewMode,
+        selectedDate: activeSelectedDate || undefined,
+        search: debouncedSearch || undefined,
+        companyId: params.filters.companyId || undefined,
+        dateFilter: params.filters.dateFilter || undefined,
+        completionStatus: params.filters.completionStatus || undefined,
+        status: params.filters.status || undefined,
+        page: params.page,
+        limit: 50,
+      })
+      .then((res) => {
+        if (!active) return;
+        setWorks(res.items);
+        setMeta(res.meta);
+        setError(null);
+      })
+      .catch((err) => {
+        if (active) {
+          setError(getApiErrorMessage(err, "Unable to load works from server."));
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    activeSelectedDate,
+    debouncedSearch,
+    params.enabled,
+    params.filters.companyId,
+    params.filters.completionStatus,
+    params.filters.dateFilter,
+    params.filters.status,
+    params.page,
+    params.viewMode,
+  ]);
+
+  const addWork = useCallback(
+    async (input: CreateWorkInput): Promise<Work> => {
+      const created = await workService.create(input);
+      await fetchWorks();
+      return created;
+    },
+    [fetchWorks]
+  );
+
+  const updateWork = useCallback(
+    async (workId: string, input: CreateWorkInput): Promise<Work> => {
+      const updated = await workService.update(workId, input);
+      await fetchWorks();
+      return updated;
+    },
+    [fetchWorks]
+  );
+
+  const completeWork = useCallback(
+    async (workId: string): Promise<Work> => {
+      const completed = await workService.complete(workId);
+      await fetchWorks();
+      return completed;
+    },
+    [fetchWorks]
+  );
 
   const updateWorkStatus = useCallback(
-    (workId: string, nextStatus: WorkStatus): ActionResult => {
-      const current = ensureClientSnapshot();
-      const target = current.works.find((item) => item.id === workId);
-
-      if (!target) {
-        return { ok: false, error: "Work item could not be found." };
-      }
-
-      if (target.completionStatus !== "complete") {
-        return {
-          ok: false,
-          error: "Work must be marked Complete before updating status.",
-        };
-      }
-
-      if (
-        !canTransitionStatus(
-          target.status,
-          nextStatus,
-          target.completionStatus
-        )
-      ) {
-        return {
-          ok: false,
-          error: "This status transition is not permitted.",
-        };
-      }
-
-      const updatedWork = transitionWorkStatus(target, nextStatus);
-      const nextWorks = current.works.map((item) =>
-        item.id === workId ? updatedWork : item
-      );
-      const saved = saveWorksToStorage(nextWorks);
-
-      setClientSnapshot({
-        works: nextWorks,
-        storageError: saved.error,
-        todayDate: current.todayDate || getTodayLocalDate(),
-        isLoaded: true,
-      });
-
-      return {
-        ok: true,
-        work: updatedWork,
-        error: saved.error ?? undefined,
-      };
+    async (workId: string, status: WorkStatus): Promise<Work> => {
+      const updated = await workService.updateStatus(workId, status);
+      await fetchWorks();
+      return updated;
     },
-    []
+    [fetchWorks]
+  );
+
+  const deleteWork = useCallback(
+    async (workId: string): Promise<void> => {
+      await workService.remove(workId);
+      await fetchWorks();
+    },
+    [fetchWorks]
   );
 
   return {
-    works: snapshot.works,
+    works,
     companies,
-    todayDate: snapshot.todayDate,
-    isLoaded: snapshot.isLoaded,
-    storageError: snapshot.storageError,
+    meta,
+    isLoaded,
+    error,
+    reloadWorks: fetchWorks,
+    reloadCompanies: loadCompanies,
     addWork,
+    updateWork,
     completeWork,
     updateWorkStatus,
+    deleteWork,
   };
 }
