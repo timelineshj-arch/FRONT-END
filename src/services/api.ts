@@ -1,7 +1,7 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from "axios";
 
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5001/api/v1";
+// Client-side API requests route through the local Next.js API proxy (/api/[...path])
+export const API_BASE_URL = "/api";
 
 function getCookieValue(name: string): string | null {
   if (typeof document === "undefined") return null;
