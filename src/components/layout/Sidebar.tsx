@@ -294,7 +294,7 @@ export function Sidebar({
   return (
     <>
       <aside
-        className={`hidden lg:flex lg:shrink-0 lg:flex-col border-r border-slate-200 transition-[width] duration-150 ${collapsed ? "lg:w-16" : "lg:w-64"
+        className={`hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:flex lg:flex-col border-r border-slate-200 transition-[width] duration-150 ${collapsed ? "lg:w-16" : "lg:w-64"
           }`}
       >
         {navContent(false)}
