@@ -15,6 +15,7 @@ import { DocumentCategory, DocumentRecord } from "@/types/system";
 import { formatDisplayDate } from "@/lib/date-utils";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { ToastContainer } from "@/components/ui/ToastContainer";
 import { EmployeeFormModal } from "@/components/employees/EmployeeFormModal";
 import {
@@ -126,7 +127,9 @@ export default function EmployeeDetailsPage() {
     <AppShell
       title={details?.employee.name ?? "Employee Details"}
       description={
-        details ? `Company: ${details.company.name}` : "Loading employee..."
+        details
+          ? `Company: ${details.company.name}`
+          : "Employee details, required documents, and expiry alerts."
       }
       requiredPermission="employees.view"
       actions={
@@ -163,8 +166,63 @@ export default function EmployeeDetailsPage() {
       }
     >
       {loading || !details ? (
-        <div className="rounded-md border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-          Loading employee profile...
+        <div
+          className="space-y-6"
+          aria-busy="true"
+          aria-label="Loading employee profile"
+        >
+          {/* Employee Info Skeleton */}
+          <section className="rounded-md border border-slate-200 bg-white p-5 shadow-xs">
+            <Skeleton className="mb-4 h-4 w-40" />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="space-y-1.5">
+                  <Skeleton className="h-3 w-24" />
+                  <Skeleton className="h-4 w-36" />
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* Employee Document Slots Skeleton */}
+          <section className="rounded-md border border-slate-200 bg-white shadow-xs">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <Skeleton className="h-4 w-36" />
+              <Skeleton className="h-8 w-32 rounded-md" />
+            </div>
+            <div className="divide-y divide-slate-200">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="flex flex-col gap-3 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2">
+                      <Skeleton className="h-4 w-28" />
+                      <Skeleton className="h-5 w-16 rounded" />
+                    </div>
+                    <Skeleton className="h-3 w-48" />
+                  </div>
+                  <Skeleton className="h-8 w-24 rounded-md" />
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* Related Notifications Skeleton */}
+          <section className="rounded-md border border-slate-200 bg-white shadow-xs">
+            <div className="border-b border-slate-200 px-5 py-3.5">
+              <Skeleton className="h-4 w-44" />
+            </div>
+            <div className="divide-y divide-slate-200">
+              {Array.from({ length: 2 }).map((_, i) => (
+                <div key={i} className="px-5 py-3 space-y-1.5">
+                  <Skeleton className="h-4 w-48" />
+                  <Skeleton className="h-3 w-64 max-w-full" />
+                </div>
+              ))}
+            </div>
+          </section>
         </div>
       ) : (
         <div className="space-y-6">

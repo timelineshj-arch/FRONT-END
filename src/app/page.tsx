@@ -23,6 +23,129 @@ import { Work } from "@/types/work";
 import { formatDisplayDate } from "@/lib/date-utils";
 import { CompletionBadge } from "@/components/works/CompletionBadge";
 import { StatusBadge } from "@/components/works/StatusBadge";
+import {
+  Skeleton,
+  StatCardSkeleton,
+  TableSkeleton,
+} from "@/components/ui/Skeleton";
+
+function DashboardSkeleton({
+  showCompanies,
+  showEmployees,
+  showWorks,
+  showNotifications,
+}: {
+  showCompanies: boolean;
+  showEmployees: boolean;
+  showWorks: boolean;
+  showNotifications: boolean;
+}) {
+  const statCount =
+    (showCompanies ? 1 : 0) +
+    (showEmployees ? 1 : 0) +
+    (showWorks ? 7 : 0) +
+    (showNotifications ? 1 : 0) || 5;
+
+  return (
+    <div className="space-y-6" aria-busy="true" aria-label="Loading dashboard">
+      {/* Summary Cards Skeleton matching 2/3/5-col grid */}
+      <section aria-label="Business summary loading">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {Array.from({ length: statCount }).map((_, i) => (
+            <StatCardSkeleton key={i} />
+          ))}
+        </div>
+      </section>
+
+      {/* Recent Works Table Skeleton */}
+      {showWorks && (
+        <section className="rounded-md border border-slate-200 bg-white shadow-xs">
+          <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3.5">
+            <div className="flex items-center gap-2">
+              <ClipboardList className="h-4 w-4 text-[#0f2440]" />
+              <h2 className="text-sm font-semibold text-slate-900">
+                Recent Works
+              </h2>
+            </div>
+            <Skeleton className="h-4 w-28" />
+          </div>
+          <TableSkeleton
+            compactHeader
+            rows={5}
+            columns={[
+              { header: "Company", widthClass: "w-36" },
+              { header: "Description", widthClass: "w-64" },
+              { header: "Todo Date", widthClass: "w-24" },
+              { header: "Completion", pill: true, widthClass: "w-20" },
+              { header: "Status", pill: true, widthClass: "w-24" },
+            ]}
+          />
+        </section>
+      )}
+
+      {/* Bottom 2-column Panels Skeleton */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        {(showCompanies || showEmployees) && (
+          <section className="rounded-md border border-slate-200 bg-white shadow-xs">
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3.5">
+              <div className="flex items-center gap-2">
+                <Building2 className="h-4 w-4 text-[#0f2440]" />
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Upcoming &amp; Expired Documents
+                </h2>
+              </div>
+            </div>
+            <ul className="divide-y divide-slate-200">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <li
+                  key={i}
+                  className="flex items-center justify-between gap-3 px-4 py-3"
+                >
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <Skeleton className="h-3.5 w-3.5 rounded-sm shrink-0" />
+                      <Skeleton className="h-4 w-48 max-w-full" />
+                    </div>
+                    <Skeleton className="h-3 w-40" />
+                  </div>
+                  <Skeleton className="h-5 w-24 shrink-0 rounded" />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {showNotifications && (
+          <section className="rounded-md border border-slate-200 bg-white shadow-xs">
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3.5">
+              <div className="flex items-center gap-2">
+                <Bell className="h-4 w-4 text-[#0f2440]" />
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Recent Notifications
+                </h2>
+              </div>
+              <Skeleton className="h-4 w-16" />
+            </div>
+            <ul className="divide-y divide-slate-200">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <li
+                  key={i}
+                  className="flex items-start justify-between gap-3 px-4 py-3"
+                >
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <Skeleton className="h-4 w-52 max-w-full" />
+                    <Skeleton className="h-3 w-44" />
+                  </div>
+                  <Skeleton className="h-5 w-24 shrink-0 rounded" />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function StatCard({
   label,
@@ -74,7 +197,7 @@ function ExpiryDaysBadge({ daysRemaining }: { daysRemaining: number }) {
 }
 
 export default function DashboardPage() {
-  const { admin } = useAuth();
+  const { admin, can } = useAuth();
   const [summary, setSummary] = useState<DashboardSummaryResponse | null>(null);
   const [recentWorks, setRecentWorks] = useState<Work[]>([]);
   const [upcomingExpiries, setUpcomingExpiries] = useState<
@@ -131,14 +254,12 @@ export default function DashboardPage() {
         )}
 
         {loading || !summary ? (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-            {Array.from({ length: 5 }).map((_, i) => (
-              <div
-                key={i}
-                className="h-24 animate-pulse rounded-md border border-slate-200 bg-white p-4"
-              />
-            ))}
-          </div>
+          <DashboardSkeleton
+            showCompanies={can("companies.view")}
+            showEmployees={can("employees.view")}
+            showWorks={can("works.view")}
+            showNotifications={can("notifications.view")}
+          />
         ) : (
           <>
             {/* Summary Cards (strictly permission-scoped) */}

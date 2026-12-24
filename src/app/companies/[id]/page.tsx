@@ -36,6 +36,11 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Pagination } from "@/components/ui/Pagination";
+import {
+  Skeleton,
+  StatCardSkeleton,
+  TableSkeleton,
+} from "@/components/ui/Skeleton";
 import { ToastContainer } from "@/components/ui/ToastContainer";
 import { CompanyFormModal } from "@/components/companies/CompanyFormModal";
 import { EmployeeFormModal } from "@/components/employees/EmployeeFormModal";
@@ -373,7 +378,7 @@ export default function CompanyDetailsPage() {
                 ? ` · Alt: ${details.company.alternativePhone}`
                 : ""
             }`
-          : "Loading company profile..."
+          : "Company profile, documents, owners, employees, and alerts."
       }
       requiredPermission="companies.view"
       actions={
@@ -408,8 +413,137 @@ export default function CompanyDetailsPage() {
       }
     >
       {loading || !details ? (
-        <div className="rounded-md border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-          Loading company dashboard...
+        <div
+          className="space-y-6"
+          aria-busy="true"
+          aria-label="Loading company dashboard"
+        >
+          {/* Summary Cards Skeleton */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <StatCardSkeleton key={i} />
+            ))}
+          </div>
+
+          {/* Section A Skeleton: Company Info & Documents */}
+          <section className="rounded-md border border-slate-200 bg-white shadow-xs">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <Skeleton className="h-4 w-56" />
+              <Skeleton className="h-8 w-32 rounded-md" />
+            </div>
+            <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-3">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="space-y-1.5">
+                  <Skeleton className="h-3 w-24" />
+                  <Skeleton className="h-4 w-28" />
+                </div>
+              ))}
+            </div>
+            <div className="border-t border-slate-200 px-5 py-4 space-y-3">
+              <Skeleton className="h-3 w-36" />
+              <div className="divide-y divide-slate-200 rounded border border-slate-200">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-2">
+                        <Skeleton className="h-4 w-32" />
+                        <Skeleton className="h-5 w-16 rounded" />
+                      </div>
+                      <Skeleton className="h-3 w-48" />
+                    </div>
+                    <Skeleton className="h-8 w-24 rounded-md" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          {/* Sections B & C Skeleton: Owners & Additional Info */}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            {Array.from({ length: 2 }).map((_, idx) => (
+              <section
+                key={idx}
+                className="rounded-md border border-slate-200 bg-white shadow-xs"
+              >
+                <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+                  <Skeleton className="h-4 w-40" />
+                  <Skeleton className="h-8 w-24 rounded-md" />
+                </div>
+                <div className="divide-y divide-slate-200">
+                  {Array.from({ length: 2 }).map((__, row) => (
+                    <div
+                      key={row}
+                      className="flex items-center justify-between px-5 py-3"
+                    >
+                      <div className="space-y-1.5">
+                        <Skeleton className="h-4 w-36" />
+                        <Skeleton className="h-3 w-44" />
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <Skeleton className="h-7 w-7 rounded-md" />
+                        <Skeleton className="h-7 w-7 rounded-md" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ))}
+          </div>
+
+          {/* Section D Skeleton: Employees */}
+          {canViewEmployees && (
+            <section className="rounded-md border border-slate-200 bg-white shadow-xs">
+              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+                <Skeleton className="h-4 w-32" />
+                <Skeleton className="h-8 w-28 rounded-md" />
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 border-b border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-3">
+                <Skeleton className="h-9 w-full rounded-md" />
+                <Skeleton className="h-9 w-full rounded-md" />
+                <Skeleton className="h-9 w-full rounded-md" />
+              </div>
+              <TableSkeleton
+                compactHeader
+                rows={4}
+                columns={[
+                  { header: "Employee Name", widthClass: "w-36" },
+                  { header: "Contact", twoLine: true, widthClass: "w-40" },
+                  { header: "Expiry Date", widthClass: "w-24" },
+                  {
+                    header: "Document Status",
+                    pill: true,
+                    secondPill: true,
+                    widthClass: "w-24",
+                  },
+                  { header: "Actions", align: "right", actionsCount: 3 },
+                ]}
+              />
+            </section>
+          )}
+
+          {/* Section E Skeleton: Alerts */}
+          <section className="rounded-md border border-slate-200 bg-white shadow-xs">
+            <div className="border-b border-slate-200 px-5 py-3.5">
+              <Skeleton className="h-4 w-56" />
+            </div>
+            <div className="divide-y divide-slate-200">
+              {Array.from({ length: 2 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="flex items-center justify-between px-5 py-3"
+                >
+                  <div className="space-y-1.5">
+                    <Skeleton className="h-4 w-48" />
+                    <Skeleton className="h-3 w-64 max-w-full" />
+                  </div>
+                  <Skeleton className="h-5 w-20 rounded" />
+                </div>
+              ))}
+            </div>
+          </section>
         </div>
       ) : (
         <div className="space-y-6">

@@ -5,6 +5,7 @@ import { DateViewMode, Work, WorkFilterState, WorkStatus } from "@/types/work";
 import { formatDisplayDate } from "@/lib/date-utils";
 import { ClipboardListIcon, PlusIcon } from "@/components/ui/Icons";
 import { Button } from "@/components/ui/Button";
+import { Skeleton, TableSkeleton } from "@/components/ui/Skeleton";
 import { WorkTable } from "@/components/works/WorkTable";
 import { WorkCard } from "@/components/works/WorkCard";
 
@@ -115,14 +116,46 @@ export function WorkList({
 }: WorkListProps) {
   if (!isLoaded) {
     return (
-      <div className="rounded-md border border-slate-200 bg-white p-6 shadow-xs">
-        <div className="space-y-3 animate-pulse">
-          <div className="h-4 w-48 rounded bg-slate-200" />
-          <div className="h-10 w-full rounded bg-slate-100" />
-          <div className="h-10 w-full rounded bg-slate-100" />
-          <div className="h-10 w-full rounded bg-slate-100" />
+      <>
+        <div className="hidden overflow-hidden rounded-md border border-slate-200 bg-white shadow-xs md:block">
+          <TableSkeleton
+            rows={5}
+            columns={[
+              { header: "Company Name", widthClass: "w-36" },
+              { header: "Work Description", widthClass: "w-64" },
+              { header: "To-do Date", widthClass: "w-24" },
+              { header: "Completion", pill: true, widthClass: "w-20" },
+              { header: "Status", pill: true, widthClass: "w-28" },
+              { header: "Actions", align: "right", actionsCount: 3 },
+            ]}
+          />
         </div>
-      </div>
+        <div
+          className="space-y-3 md:hidden"
+          aria-busy="true"
+          aria-label="Loading works"
+        >
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div
+              key={i}
+              className="rounded-md border border-slate-200 bg-white p-4 shadow-xs space-y-3"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1.5 flex-1">
+                  <Skeleton className="h-4 w-40" />
+                  <Skeleton className="h-3 w-24" />
+                </div>
+                <Skeleton className="h-5 w-24 rounded" />
+              </div>
+              <Skeleton className="h-4 w-full" />
+              <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                <Skeleton className="h-6 w-20 rounded" />
+                <Skeleton className="h-7 w-28 rounded-md" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </>
     );
   }
 

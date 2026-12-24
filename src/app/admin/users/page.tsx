@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Pagination } from "@/components/ui/Pagination";
+import { TableSkeleton } from "@/components/ui/Skeleton";
 import { ToastContainer } from "@/components/ui/ToastContainer";
 import { ToastMessage } from "@/types/work";
 
@@ -478,9 +479,22 @@ export default function AdminManagementPage() {
 
         <div className="overflow-hidden rounded-md border border-slate-200 bg-white shadow-xs">
           {loading ? (
-            <div className="p-6 text-center text-sm text-slate-500">
-              Loading administrators...
-            </div>
+            <TableSkeleton
+              rows={5}
+              columns={[
+                { header: "Name", widthClass: "w-36" },
+                { header: "Email", widthClass: "w-48" },
+                {
+                  header: "Role / Status",
+                  pill: true,
+                  secondPill: true,
+                  widthClass: "w-24",
+                },
+                { header: "Permissions", widthClass: "w-24" },
+                { header: "Created", widthClass: "w-20" },
+                { header: "Actions", align: "right", actionsCount: 4 },
+              ]}
+            />
           ) : admins.length === 0 ? (
             <div className="p-8 text-center text-sm text-slate-500">
               No administrators found.

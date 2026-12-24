@@ -8,7 +8,6 @@ import {
   Eye,
   FileText,
   Image as ImageIcon,
-  Loader2,
   RefreshCw,
   Trash2,
   Upload,
@@ -25,6 +24,7 @@ import { useAuth } from "@/context/AuthContext";
 import { formatDisplayDate } from "@/lib/date-utils";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Skeleton } from "@/components/ui/Skeleton";
 
 const ALLOWED_EXTENSIONS = new Set(["png", "jpg", "jpeg", "pdf", "doc", "docx"]);
 
@@ -485,9 +485,23 @@ function DocumentPreviewModalContent({
         <div className="flex-1 overflow-auto bg-slate-100 p-4 flex items-center justify-center min-h-[360px]">
           {supportsInline ? (
             loadingPreview ? (
-              <div className="flex flex-col items-center gap-2 text-slate-600">
-                <Loader2 className="h-7 w-7 animate-spin text-[#0B1F3A]" />
-                <p className="text-xs font-medium">Loading document preview...</p>
+              <div
+                className="flex h-[72vh] w-full flex-col gap-4 rounded border border-slate-200 bg-white p-6"
+                aria-busy="true"
+                aria-label="Loading document preview"
+              >
+                <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+                  <Skeleton className="h-5 w-48" />
+                  <Skeleton className="h-5 w-20" />
+                </div>
+                <div className="space-y-3 flex-1">
+                  <Skeleton className="h-4 w-3/4" />
+                  <Skeleton className="h-4 w-full" />
+                  <Skeleton className="h-4 w-5/6" />
+                  <Skeleton className="h-48 w-full rounded-md mt-4" />
+                  <Skeleton className="h-4 w-2/3" />
+                  <Skeleton className="h-4 w-1/2" />
+                </div>
               </div>
             ) : previewError ? (
               <div className="max-w-sm rounded-md border border-slate-200 bg-white p-6 text-center">

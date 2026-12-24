@@ -13,6 +13,7 @@ import { formatDisplayDate } from "@/lib/date-utils";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Pagination } from "@/components/ui/Pagination";
+import { TableSkeleton } from "@/components/ui/Skeleton";
 import { ToastContainer } from "@/components/ui/ToastContainer";
 import { CompanyFormModal } from "@/components/companies/CompanyFormModal";
 import { ToastMessage } from "@/types/work";
@@ -258,9 +259,19 @@ export default function CompaniesPage() {
         {/* Listing Table */}
         <div className="overflow-hidden rounded-md border border-slate-200 bg-white shadow-xs">
           {loading ? (
-            <div className="p-8 text-center text-sm text-slate-500">
-              Loading companies...
-            </div>
+            <TableSkeleton
+              rows={6}
+              columns={[
+                { header: "Company Name", widthClass: "w-40" },
+                { header: "Contact", twoLine: true, widthClass: "w-44" },
+                { header: "Owners", widthClass: "w-10" },
+                { header: "Employees", widthClass: "w-10" },
+                { header: "Trade Licence Expiry", widthClass: "w-24" },
+                { header: "Status", pill: true, widthClass: "w-24" },
+                { header: "Created", widthClass: "w-20" },
+                { header: "Actions", align: "right", actionsCount: 3 },
+              ]}
+            />
           ) : companies.length === 0 ? (
             <div className="flex flex-col items-center justify-center p-10 text-center">
               <Building2 className="h-8 w-8 text-slate-300" />

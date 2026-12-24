@@ -19,6 +19,7 @@ import { formatDisplayDate } from "@/lib/date-utils";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Pagination } from "@/components/ui/Pagination";
+import { TableSkeleton } from "@/components/ui/Skeleton";
 import { ToastContainer } from "@/components/ui/ToastContainer";
 import { EmployeeFormModal } from "@/components/employees/EmployeeFormModal";
 import { ExpiryStatusBadge } from "@/app/companies/page";
@@ -198,9 +199,22 @@ export default function EmployeesPage() {
 
         <div className="overflow-hidden rounded-md border border-slate-200 bg-white shadow-xs">
           {loading ? (
-            <div className="p-8 text-center text-sm text-slate-500">
-              Loading employees...
-            </div>
+            <TableSkeleton
+              rows={6}
+              columns={[
+                { header: "Employee Name", widthClass: "w-36" },
+                { header: "Company", widthClass: "w-36" },
+                { header: "Contact", twoLine: true, widthClass: "w-40" },
+                { header: "Expiry Date", widthClass: "w-24" },
+                {
+                  header: "Document Status",
+                  pill: true,
+                  secondPill: true,
+                  widthClass: "w-24",
+                },
+                { header: "Actions", align: "right", actionsCount: 3 },
+              ]}
+            />
           ) : employees.length === 0 ? (
             <div className="flex flex-col items-center justify-center p-10 text-center">
               <Users className="h-8 w-8 text-slate-300" />

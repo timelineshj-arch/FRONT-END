@@ -23,6 +23,7 @@ import {
 import { formatDisplayDate } from "@/lib/date-utils";
 import { Button } from "@/components/ui/Button";
 import { Pagination } from "@/components/ui/Pagination";
+import { Skeleton, StatCardSkeleton } from "@/components/ui/Skeleton";
 import { ToastContainer } from "@/components/ui/ToastContainer";
 import { ToastMessage } from "@/types/work";
 
@@ -242,7 +243,13 @@ export default function NotificationsPage() {
     >
       <div className="space-y-4">
         {/* Summary Cards */}
-        {summary && (
+        {loading && !summary ? (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <StatCardSkeleton key={i} />
+            ))}
+          </div>
+        ) : summary ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="rounded-md border border-slate-200 bg-white p-4 shadow-xs">
               <p className="text-xs font-medium text-slate-500">Total Alerts</p>
@@ -275,7 +282,7 @@ export default function NotificationsPage() {
               </p>
             </div>
           </div>
-        )}
+        ) : null}
 
         {/* Filters */}
         <div className="grid grid-cols-1 gap-3 rounded-md border border-slate-200 bg-white p-4 shadow-xs md:grid-cols-4">
@@ -336,9 +343,35 @@ export default function NotificationsPage() {
         {/* Notifications List */}
         <div className="overflow-hidden rounded-md border border-slate-200 bg-white shadow-xs">
           {loading ? (
-            <div className="p-6 text-center text-sm text-slate-500">
-              Loading notifications...
-            </div>
+            <ul
+              className="divide-y divide-slate-200"
+              aria-busy="true"
+              aria-label="Loading notifications"
+            >
+              {Array.from({ length: 6 }).map((_, i) => (
+                <li
+                  key={i}
+                  className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Skeleton className="h-4 w-48 max-w-full" />
+                      <Skeleton className="h-5 w-16 rounded" />
+                    </div>
+                    <Skeleton className="h-3.5 w-80 max-w-full" />
+                    <div className="flex flex-wrap items-center gap-3">
+                      <Skeleton className="h-3 w-36" />
+                      <Skeleton className="h-3 w-28" />
+                      <Skeleton className="h-3 w-24" />
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Skeleton className="h-8 w-24 rounded-md" />
+                    <Skeleton className="h-8 w-24 rounded-md" />
+                  </div>
+                </li>
+              ))}
+            </ul>
           ) : items.length === 0 ? (
             <div className="flex flex-col items-center justify-center p-10 text-center">
               <Bell className="h-8 w-8 text-slate-300" />
