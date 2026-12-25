@@ -1,13 +1,15 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
   Bell,
+  Calendar,
   Edit2,
   Eye,
+  EyeOff,
   Plus,
   Search,
   Trash2,
@@ -63,16 +65,25 @@ const COMPANY_PRIMARY_DOC_CATEGORIES: DocumentCategory[] = [
   "TENANCY",
 ];
 
-const COMPANY_DOC_CATEGORIES: DocumentCategory[] = [
-  ...COMPANY_PRIMARY_DOC_CATEGORIES,
+const COMPANY_UPLOADABLE_DOC_CATEGORIES: DocumentCategory[] = [
+  "TRADE_LICENCE",
+  "ESTABLISHMENT_CARD",
+  "TENANCY",
+  "EMIRATES_ID_COPY",
+  "PASSPORT_COPY",
   "OTHER",
+];
+
+const COMPANY_OWNED_DOC_CATEGORIES: DocumentCategory[] = [
+  "EMIRATES_ID_COPY",
+  "PASSPORT_COPY",
 ];
 
 export default function CompanyDetailsPage() {
   const params = useParams<{ id: string }>();
   const companyId = params.id;
   const router = useRouter();
-  const { can } = useAuth();
+  const { admin, isLoading: authLoading, can } = useAuth();
 
   const [details, setDetails] = useState<CompanyDetailsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -91,14 +102,20 @@ export default function CompanyDetailsPage() {
   const [ownerEmail, setOwnerEmail] = useState("");
   const [ownerEmiratesId, setOwnerEmiratesId] = useState("");
 
-  // Additional fields modal
+  // Additional fields / credentials modal
   const [fieldModalOpen, setFieldModalOpen] = useState(false);
   const [editingField, setEditingField] =
     useState<CompanyAdditionalField | null>(null);
   const [deletingField, setDeletingField] =
     useState<CompanyAdditionalField | null>(null);
-  const [fieldName, setFieldName] = useState("");
-  const [fieldValue, setFieldValue] = useState("");
+  const [credTitle, setCredTitle] = useState("");
+  const [credUsername, setCredUsername] = useState("");
+  const [credPassword, setCredPassword] = useState("");
+  const [showModalPassword, setShowModalPassword] = useState(false);
+  const [revealedPasswords, setRevealedPasswords] = useState<
+    Record<string, string>
+  >({});
+  const [revealingIds, setRevealingIds] = useState<Record<string, boolean>>({});
 
   // Documents
   const [docUploadOpen, setDocUploadOpen] = useState(false);
@@ -106,6 +123,19 @@ export default function CompanyDetailsPage() {
     useState<DocumentCategory>("TRADE_LICENCE");
   const [replacingDoc, setReplacingDoc] = useState<DocumentRecord | null>(null);
   const [previewDoc, setPreviewDoc] = useState<DocumentRecord | null>(null);
+
+  // E-Channel dates-only modal
+  const [eChannelModalOpen, setEChannelModalOpen] = useState(false);
+  const [eChannelIssueDate, setEChannelIssueDate] = useState("");
+  const [eChannelExpiryDate, setEChannelExpiryDate] = useState("");
+  const [eChannelFieldErrors, setEChannelFieldErrors] = useState<
+    Record<string, string>
+  >({});
+  const [eChannelGeneralError, setEChannelGeneralError] = useState<
+    string | null
+  >(null);
+  const [savingEChannel, setSavingEChannel] = useState(false);
+  const eChannelLockRef = useRef(false);
 
   // Employees section
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -138,6 +168,13 @@ export default function CompanyDetailsPage() {
   const [fieldItemGeneralError, setFieldItemGeneralError] = useState<
     string | null
   >(null);
+  const [savingOwner, setSavingOwner] = useState(false);
+  const [savingField, setSavingField] = useState(false);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+  const ownerLockRef = useRef(false);
+  const fieldLockRef = useRef(false);
+  const confirmLockRef = useRef(false);
 
   const canEditCompany = can("companies.edit");
   const canDeleteCompany = can("companies.delete");
@@ -157,21 +194,28 @@ export default function CompanyDetailsPage() {
     }, 4000);
   };
 
-  const loadDetails = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await companyService.getById(companyId);
-      setDetails(data);
-    } catch (err) {
-      pushToast({
-        type: "error",
-        title: "Unable to load company details",
-        description: getApiErrorMessage(err),
-      });
-    } finally {
-      setLoading(false);
-    }
-  }, [companyId]);
+  const loadDetails = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!options?.silent) {
+        setLoading(true);
+      }
+      try {
+        const data = await companyService.getById(companyId);
+        setDetails(data);
+      } catch (err) {
+        pushToast({
+          type: "error",
+          title: "Unable to load company details",
+          description: getApiErrorMessage(err),
+        });
+      } finally {
+        if (!options?.silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [companyId]
+  );
 
   const loadEmployees = useCallback(async () => {
     if (!canViewEmployees) return;
@@ -195,6 +239,7 @@ export default function CompanyDetailsPage() {
   }, [canViewEmployees, companyId, debouncedEmpSearch, empDocCat, empExpiry, empPage]);
 
   useEffect(() => {
+    if (authLoading || !admin) return;
     let active = true;
     void companyService
       .getById(companyId)
@@ -220,10 +265,10 @@ export default function CompanyDetailsPage() {
     return () => {
       active = false;
     };
-  }, [companyId]);
+  }, [admin, authLoading, companyId]);
 
   useEffect(() => {
-    if (!canViewEmployees) return;
+    if (authLoading || !admin || !canViewEmployees) return;
     let active = true;
     void employeeService
       .listByCompany(companyId, {
@@ -254,10 +299,20 @@ export default function CompanyDetailsPage() {
     return () => {
       active = false;
     };
-  }, [canViewEmployees, companyId, debouncedEmpSearch, empDocCat, empExpiry, empPage]);
+  }, [
+    admin,
+    authLoading,
+    canViewEmployees,
+    companyId,
+    debouncedEmpSearch,
+    empDocCat,
+    empExpiry,
+    empPage,
+  ]);
 
   const handleSaveOwner = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (ownerLockRef.current || savingOwner) return;
     const localErrors: Record<string, string> = {};
     if (!ownerName.trim()) {
       localErrors.name = "Owner name is required.";
@@ -274,27 +329,50 @@ export default function CompanyDetailsPage() {
       return;
     }
 
+    ownerLockRef.current = true;
+    setSavingOwner(true);
     setOwnerFieldErrors({});
     setOwnerGeneralError(null);
     try {
       if (editingOwner) {
-        await companyService.updateOwner(companyId, editingOwner.id, {
-          name: ownerName,
-          phone: ownerPhone,
-          email: ownerEmail,
-          emiratesId: ownerEmiratesId,
-        });
+        const updatedOwner = await companyService.updateOwner(
+          companyId,
+          editingOwner.id,
+          {
+            name: ownerName,
+            phone: ownerPhone,
+            email: ownerEmail,
+            emiratesId: ownerEmiratesId,
+          }
+        );
+        setDetails((prev) =>
+          prev
+            ? {
+              ...prev,
+              owners: prev.owners.map((o) =>
+                o.id === updatedOwner.id ? updatedOwner : o
+              ),
+            }
+            : prev
+        );
       } else {
-        await companyService.addOwner(companyId, {
+        const createdOwner = await companyService.addOwner(companyId, {
           name: ownerName,
           phone: ownerPhone,
           email: ownerEmail,
           emiratesId: ownerEmiratesId,
         });
+        setDetails((prev) =>
+          prev
+            ? {
+              ...prev,
+              owners: [...prev.owners, createdOwner],
+            }
+            : prev
+        );
       }
       setOwnerModalOpen(false);
       pushToast({ type: "success", title: "Owner saved" });
-      await loadDetails();
     } catch (err) {
       const parsed = parseApiError(err, "Failed to save owner.");
       setOwnerFieldErrors(parsed.fieldErrors);
@@ -307,17 +385,24 @@ export default function CompanyDetailsPage() {
       if (unmapped.length > 0 || Object.keys(parsed.fieldErrors).length === 0) {
         setOwnerGeneralError(unmapped[0] ?? parsed.message);
       }
+    } finally {
+      ownerLockRef.current = false;
+      setSavingOwner(false);
     }
   };
 
   const handleSaveField = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (fieldLockRef.current || savingField) return;
     const localErrors: Record<string, string> = {};
-    if (!fieldName.trim()) {
-      localErrors.fieldName = "Field name is required.";
+    if (!credTitle.trim()) {
+      localErrors.title = "Title is required.";
     }
-    if (!fieldValue.trim()) {
-      localErrors.fieldValue = "Field value is required.";
+    if (!credUsername.trim()) {
+      localErrors.username = "Username is required.";
+    }
+    if (!editingField && !credPassword) {
+      localErrors.password = "Password is required.";
     }
     if (Object.keys(localErrors).length > 0) {
       setFieldItemErrors(localErrors);
@@ -325,46 +410,176 @@ export default function CompanyDetailsPage() {
       return;
     }
 
+    fieldLockRef.current = true;
+    setSavingField(true);
     setFieldItemErrors({});
     setFieldItemGeneralError(null);
     try {
       if (editingField) {
-        await companyService.updateAdditionalField(companyId, editingField.id, {
-          fieldName,
-          fieldValue,
-        });
+        const updated = await companyService.updateAdditionalField(
+          companyId,
+          editingField.id,
+          {
+            title: credTitle,
+            username: credUsername,
+            ...(credPassword ? { password: credPassword } : {}),
+          }
+        );
+        if (credPassword) {
+          setRevealedPasswords((prev) => {
+            if (!(updated.id in prev)) return prev;
+            const next = { ...prev };
+            delete next[updated.id];
+            return next;
+          });
+        }
+        setDetails((prev) =>
+          prev
+            ? {
+              ...prev,
+              additionalFields: prev.additionalFields.map((f) =>
+                f.id === updated.id ? updated : f
+              ),
+            }
+            : prev
+        );
       } else {
-        await companyService.addAdditionalField(companyId, {
-          fieldName,
-          fieldValue,
+        const created = await companyService.addAdditionalField(companyId, {
+          title: credTitle,
+          username: credUsername,
+          password: credPassword,
         });
+        setDetails((prev) =>
+          prev
+            ? {
+              ...prev,
+              additionalFields: [...prev.additionalFields, created],
+            }
+            : prev
+        );
       }
       setFieldModalOpen(false);
-      pushToast({ type: "success", title: "Additional field saved" });
-      await loadDetails();
+      pushToast({ type: "success", title: "Credential entry saved" });
     } catch (err) {
-      const parsed = parseApiError(err, "Failed to save field.");
+      const parsed = parseApiError(err, "Failed to save credential entry.");
       setFieldItemErrors(parsed.fieldErrors);
       const unmapped = pickUnmappedErrors(parsed.fieldErrors, [
-        "fieldName",
-        "fieldValue",
+        "title",
+        "username",
+        "password",
       ]);
       if (unmapped.length > 0 || Object.keys(parsed.fieldErrors).length === 0) {
         setFieldItemGeneralError(unmapped[0] ?? parsed.message);
       }
+    } finally {
+      fieldLockRef.current = false;
+      setSavingField(false);
+    }
+  };
+
+  const handleToggleRevealPassword = async (field: CompanyAdditionalField) => {
+    if (field.id in revealedPasswords) {
+      setRevealedPasswords((prev) => {
+        const next = { ...prev };
+        delete next[field.id];
+        return next;
+      });
+      return;
+    }
+
+    setRevealingIds((prev) => ({ ...prev, [field.id]: true }));
+    try {
+      const res = await companyService.revealAdditionalFieldPassword(
+        companyId,
+        field.id
+      );
+      setRevealedPasswords((prev) => ({ ...prev, [field.id]: res.password }));
+    } catch (err) {
+      pushToast({
+        type: "error",
+        title: "Unable to view password",
+        description: getApiErrorMessage(err),
+      });
+    } finally {
+      setRevealingIds((prev) => ({ ...prev, [field.id]: false }));
     }
   };
 
   const handleDeleteCompany = async () => {
+    if (confirmLockRef.current || confirmBusy) return;
+    confirmLockRef.current = true;
+    setConfirmBusy(true);
+    setConfirmError(null);
     try {
       await companyService.remove(companyId);
       router.replace("/companies");
     } catch (err) {
+      const msg = getApiErrorMessage(err);
+      setConfirmError(msg);
       pushToast({
         type: "error",
         title: "Failed to archive company",
-        description: getApiErrorMessage(err),
+        description: msg,
       });
+    } finally {
+      confirmLockRef.current = false;
+      setConfirmBusy(false);
+    }
+  };
+
+  const openEChannelDatesModal = () => {
+    const eChannelDoc =
+      details?.documents.find((d) => d.category === "E_CHANNEL") ?? null;
+    setEChannelIssueDate(
+      eChannelDoc?.issueDate ?? details?.company.eChannelIssueDate ?? ""
+    );
+    setEChannelExpiryDate(
+      eChannelDoc?.expiryDate ?? details?.company.eChannelDate ?? ""
+    );
+    setEChannelFieldErrors({});
+    setEChannelGeneralError(null);
+    setEChannelModalOpen(true);
+  };
+
+  const handleSaveEChannelDates = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (eChannelLockRef.current || savingEChannel) return;
+
+    eChannelLockRef.current = true;
+    setSavingEChannel(true);
+    setEChannelFieldErrors({});
+    setEChannelGeneralError(null);
+    try {
+      const updated = await companyService.updateEChannelDates(companyId, {
+        issueDate: eChannelIssueDate || null,
+        expiryDate: eChannelExpiryDate || null,
+      });
+      setDetails((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          company: updated.company,
+          documents: updated.document
+            ? mergeSavedDocument(prev.documents, updated.document)
+            : prev.documents,
+        };
+      });
+      setEChannelModalOpen(false);
+      pushToast({ type: "success", title: "E-Channel dates saved" });
+      void loadDetails({ silent: true });
+    } catch (err) {
+      const parsed = parseApiError(err, "Failed to update E-Channel dates.");
+      setEChannelFieldErrors(parsed.fieldErrors);
+      const unmapped = pickUnmappedErrors(parsed.fieldErrors, [
+        "issueDate",
+        "expiryDate",
+      ]);
+      if (unmapped.length > 0 || Object.keys(parsed.fieldErrors).length === 0) {
+        setEChannelGeneralError(unmapped[0] ?? parsed.message);
+      }
+    } finally {
+      eChannelLockRef.current = false;
+      setSavingEChannel(false);
     }
   };
 
@@ -373,11 +588,10 @@ export default function CompanyDetailsPage() {
       title={details?.company.name ?? "Company Dashboard"}
       description={
         details
-          ? `${details.company.email || "No email"} · ${details.company.phone || "No phone"}${
-              details.company.alternativePhone
-                ? ` · Alt: ${details.company.alternativePhone}`
-                : ""
-            }`
+          ? `${details.company.email || "No email"} · ${details.company.phone || "No phone"}${details.company.alternativePhone
+            ? ` · Alt: ${details.company.alternativePhone}`
+            : ""
+          }`
           : "Company profile, documents, owners, employees, and alerts."
       }
       requiredPermission="companies.view"
@@ -425,21 +639,38 @@ export default function CompanyDetailsPage() {
             ))}
           </div>
 
-          {/* Section A Skeleton: Company Info & Documents */}
+          {/* Section A Skeleton: Company Document Details */}
           <section className="rounded-md border border-slate-200 bg-white shadow-xs">
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
-              <Skeleton className="h-4 w-56" />
-              <Skeleton className="h-8 w-32 rounded-md" />
+            <div className="border-b border-slate-200 px-5 py-3.5">
+              <Skeleton className="h-4 w-52" />
             </div>
-            <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-3">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="space-y-1.5">
-                  <Skeleton className="h-3 w-24" />
+            <div className="grid grid-cols-1 gap-3 p-5 sm:grid-cols-2 lg:grid-cols-4">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="rounded border border-slate-200 bg-slate-50/50 p-3.5 space-y-2.5"
+                >
                   <Skeleton className="h-4 w-28" />
+                  <div className="space-y-1">
+                    <Skeleton className="h-3 w-16" />
+                    <Skeleton className="h-4 w-24" />
+                  </div>
+                  <div className="space-y-1">
+                    <Skeleton className="h-3 w-16" />
+                    <Skeleton className="h-4 w-24" />
+                  </div>
                 </div>
               ))}
             </div>
-            <div className="border-t border-slate-200 px-5 py-4 space-y-3">
+          </section>
+
+          {/* Section B Skeleton: Company Documents */}
+          <section className="rounded-md border border-slate-200 bg-white shadow-xs">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <Skeleton className="h-4 w-48" />
+              <Skeleton className="h-8 w-32 rounded-md" />
+            </div>
+            <div className="px-5 py-4 space-y-3">
               <Skeleton className="h-3 w-36" />
               <div className="divide-y divide-slate-200 rounded border border-slate-200">
                 {Array.from({ length: 4 }).map((_, i) => (
@@ -583,19 +814,131 @@ export default function CompanyDetailsPage() {
             </div>
           </div>
 
-          {/* A. Company Information & Documents */}
+          {/* A. Company Document Details */}
+          <section className="rounded-md border border-slate-200 bg-white shadow-xs">
+            <div className="border-b border-slate-200 px-5 py-3.5">
+              <h2 className="text-sm font-semibold text-slate-900">
+                A. Company Document Details
+              </h2>
+            </div>
+            <div className="grid grid-cols-1 gap-3 p-5 sm:grid-cols-2 lg:grid-cols-4">
+              {(() => {
+                const getDoc = (cat: DocumentCategory) =>
+                  details.documents.find((d) => d.category === cat) ?? null;
+                const tradeDoc = getDoc("TRADE_LICENCE");
+                const eChannelDoc = getDoc("E_CHANNEL");
+                const estDoc = getDoc("ESTABLISHMENT_CARD");
+                const tenancyDoc = getDoc("TENANCY");
+
+                const summaryRows: Array<{
+                  category: DocumentCategory;
+                  label: string;
+                  issueDate: string | null;
+                  expiryDate: string | null;
+                }> = [
+                    {
+                      category: "TRADE_LICENCE",
+                      label: "Trade Licence",
+                      issueDate: tradeDoc?.issueDate ?? null,
+                      expiryDate:
+                        tradeDoc?.expiryDate ??
+                        details.company.tradeLicenceDate ??
+                        null,
+                    },
+                    {
+                      category: "E_CHANNEL",
+                      label: "E-Channel",
+                      issueDate:
+                        eChannelDoc?.issueDate ??
+                        details.company.eChannelIssueDate ??
+                        null,
+                      expiryDate:
+                        eChannelDoc?.expiryDate ??
+                        details.company.eChannelDate ??
+                        null,
+                    },
+                    {
+                      category: "ESTABLISHMENT_CARD",
+                      label: "Establishment Card",
+                      issueDate: estDoc?.issueDate ?? null,
+                      expiryDate:
+                        estDoc?.expiryDate ??
+                        details.company.establishmentCardDate ??
+                        null,
+                    },
+                    {
+                      category: "TENANCY",
+                      label: "Tenancy",
+                      issueDate: tenancyDoc?.issueDate ?? null,
+                      expiryDate:
+                        tenancyDoc?.expiryDate ??
+                        details.company.tenancyDate ??
+                        null,
+                    },
+                  ];
+
+                return summaryRows.map((item) => (
+                  <div
+                    key={item.category}
+                    className="rounded border border-slate-200 bg-slate-50/50 p-3.5"
+                  >
+                    <p className="text-sm font-semibold text-slate-900">
+                      {item.label}
+                    </p>
+                    <dl className="mt-2.5 space-y-2 text-xs">
+                      <div>
+                        <dt className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                          Issue Date
+                        </dt>
+                        <dd className="mt-0.5 font-medium text-slate-800">
+                          {item.issueDate ? (
+                            formatDisplayDate(item.issueDate)
+                          ) : (
+                            <span className="font-normal text-slate-400">
+                              Not Added
+                            </span>
+                          )}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                          Expiry Date
+                        </dt>
+                        <dd className="mt-0.5 font-medium text-slate-800">
+                          {item.expiryDate ? (
+                            formatDisplayDate(item.expiryDate)
+                          ) : (
+                            <span className="font-normal text-slate-400">
+                              Not Added
+                            </span>
+                          )}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+                ));
+              })()}
+            </div>
+          </section>
+
+          {/* B. Company Documents */}
           <section className="rounded-md border border-slate-200 bg-white shadow-xs">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
               <h2 className="text-sm font-semibold text-slate-900">
-                A. Company Information &amp; Documents
+                B. Company Documents
               </h2>
               {canUploadDocs && (
                 <Button
                   variant="secondary"
                   size="sm"
                   onClick={() => {
+                    const uploadablePrimary: DocumentCategory[] = [
+                      "TRADE_LICENCE",
+                      "ESTABLISHMENT_CARD",
+                      "TENANCY",
+                    ];
                     const nextMissing =
-                      COMPANY_PRIMARY_DOC_CATEGORIES.find(
+                      uploadablePrimary.find(
                         (cat) => !details.documents.some((d) => d.category === cat)
                       ) ?? "OTHER";
                     setReplacingDoc(null);
@@ -609,71 +952,8 @@ export default function CompanyDetailsPage() {
               )}
             </div>
 
-            <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-3">
-              <div>
-                <p className="text-[11px] font-semibold uppercase text-slate-500">
-                  Issue Date
-                </p>
-                <p className="mt-1 text-sm text-slate-900">
-                  {details.company.issueDate
-                    ? formatDisplayDate(details.company.issueDate)
-                    : "—"}
-                </p>
-              </div>
-              <div>
-                <p className="text-[11px] font-semibold uppercase text-slate-500">
-                  Expiry Date
-                </p>
-                <p className="mt-1 text-sm text-slate-900">
-                  {details.company.expiryDate
-                    ? formatDisplayDate(details.company.expiryDate)
-                    : "—"}
-                </p>
-              </div>
-              <div>
-                <p className="text-[11px] font-semibold uppercase text-slate-500">
-                  E-Channel Date
-                </p>
-                <p className="mt-1 text-sm text-slate-900">
-                  {details.company.eChannelDate
-                    ? formatDisplayDate(details.company.eChannelDate)
-                    : "—"}
-                </p>
-              </div>
-              <div>
-                <p className="text-[11px] font-semibold uppercase text-slate-500">
-                  Trade Licence Date
-                </p>
-                <p className="mt-1 text-sm text-slate-900">
-                  {details.company.tradeLicenceDate
-                    ? formatDisplayDate(details.company.tradeLicenceDate)
-                    : "—"}
-                </p>
-              </div>
-              <div>
-                <p className="text-[11px] font-semibold uppercase text-slate-500">
-                  Establishment Card Date
-                </p>
-                <p className="mt-1 text-sm text-slate-900">
-                  {details.company.establishmentCardDate
-                    ? formatDisplayDate(details.company.establishmentCardDate)
-                    : "—"}
-                </p>
-              </div>
-              <div>
-                <p className="text-[11px] font-semibold uppercase text-slate-500">
-                  Tenancy Date
-                </p>
-                <p className="mt-1 text-sm text-slate-900">
-                  {details.company.tenancyDate
-                    ? formatDisplayDate(details.company.tenancyDate)
-                    : "—"}
-                </p>
-              </div>
-            </div>
-
             {/* Associated Documents by Category */}
-            <div className="border-t border-slate-200 px-5 py-4 space-y-4">
+            <div className="px-5 py-4 space-y-4">
               <div>
                 <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
                   Company Documents
@@ -682,6 +962,92 @@ export default function CompanyDetailsPage() {
                   {COMPANY_PRIMARY_DOC_CATEGORIES.map((cat) => {
                     const doc =
                       details.documents.find((d) => d.category === cat) ?? null;
+
+                    if (cat === "E_CHANNEL") {
+                      const eIssue =
+                        doc?.issueDate ??
+                        details.company.eChannelIssueDate ??
+                        null;
+                      const eExpiry =
+                        doc?.expiryDate ?? details.company.eChannelDate ?? null;
+                      const hasDates = Boolean(eIssue || eExpiry);
+                      return (
+                        <div
+                          key={cat}
+                          className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                        >
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm font-medium text-slate-900">
+                                {CATEGORY_LABELS[cat]}
+                              </span>
+                              <span
+                                className={`inline-flex rounded border px-2 py-0.5 text-[11px] font-medium ${hasDates
+                                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                    : "border-slate-200 bg-slate-50 text-slate-600"
+                                  }`}
+                              >
+                                {hasDates ? "Dates Added" : "Not Added"}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-500">
+                              Issued:{" "}
+                              {eIssue ? formatDisplayDate(eIssue) : "Not Added"}{" "}
+                              &middot; Expires:{" "}
+                              {eExpiry
+                                ? formatDisplayDate(eExpiry)
+                                : "Not Added"}
+                            </p>
+                            {doc && <DocumentMetaBadge doc={doc} />}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {(canEditCompany || canUploadDocs) && (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={openEChannelDatesModal}
+                              >
+                                <Calendar className="h-3.5 w-3.5" />
+                                <span>
+                                  {hasDates ? "Edit Dates" : "Set Dates"}
+                                </span>
+                              </Button>
+                            )}
+                            {doc && (
+                              <DocumentRowActions
+                                doc={doc}
+                                onPreview={setPreviewDoc}
+                                onReplace={() => openEChannelDatesModal()}
+                                onEditDates={() => openEChannelDatesModal()}
+                                onDeleted={(docId) => {
+                                  setDetails((prev) =>
+                                    prev
+                                      ? {
+                                        ...prev,
+                                        documents: removeDocumentFromList(
+                                          prev.documents,
+                                          docId
+                                        ),
+                                      }
+                                      : prev
+                                  );
+                                  pushToast({
+                                    type: "success",
+                                    title: "Document deleted",
+                                  });
+                                  void loadDetails({ silent: true });
+                                }}
+                                onError={(msg) =>
+                                  pushToast({ type: "error", title: msg })
+                                }
+                              />
+                            )}
+                          </div>
+                        </div>
+                      );
+                    }
+
                     return (
                       <div
                         key={cat}
@@ -693,11 +1059,10 @@ export default function CompanyDetailsPage() {
                               {CATEGORY_LABELS[cat]}
                             </span>
                             <span
-                              className={`inline-flex rounded border px-2 py-0.5 text-[11px] font-medium ${
-                                doc
-                                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                  : "border-slate-200 bg-slate-50 text-slate-600"
-                              }`}
+                              className={`inline-flex rounded border px-2 py-0.5 text-[11px] font-medium ${doc
+                                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                : "border-slate-200 bg-slate-50 text-slate-600"
+                                }`}
                             >
                               {doc ? "Uploaded" : "Missing"}
                             </span>
@@ -719,19 +1084,19 @@ export default function CompanyDetailsPage() {
                                 setDetails((prev) =>
                                   prev
                                     ? {
-                                        ...prev,
-                                        documents: removeDocumentFromList(
-                                          prev.documents,
-                                          docId
-                                        ),
-                                      }
+                                      ...prev,
+                                      documents: removeDocumentFromList(
+                                        prev.documents,
+                                        docId
+                                      ),
+                                    }
                                     : prev
                                 );
                                 pushToast({
                                   type: "success",
                                   title: "Document deleted",
                                 });
-                                void loadDetails();
+                                void loadDetails({ silent: true });
                               }}
                               onError={(msg) =>
                                 pushToast({ type: "error", title: msg })
@@ -760,7 +1125,9 @@ export default function CompanyDetailsPage() {
 
               {(() => {
                 const otherDocs = details.documents.filter(
-                  (d) => !COMPANY_PRIMARY_DOC_CATEGORIES.includes(d.category)
+                  (d) =>
+                    !COMPANY_PRIMARY_DOC_CATEGORIES.includes(d.category) &&
+                    !COMPANY_OWNED_DOC_CATEGORIES.includes(d.category)
                 );
                 if (otherDocs.length === 0) return null;
                 return (
@@ -792,19 +1159,19 @@ export default function CompanyDetailsPage() {
                               setDetails((prev) =>
                                 prev
                                   ? {
-                                      ...prev,
-                                      documents: removeDocumentFromList(
-                                        prev.documents,
-                                        docId
-                                      ),
-                                    }
+                                    ...prev,
+                                    documents: removeDocumentFromList(
+                                      prev.documents,
+                                      docId
+                                    ),
+                                  }
                                   : prev
                               );
                               pushToast({
                                 type: "success",
                                 title: "Document deleted",
                               });
-                              void loadDetails();
+                              void loadDetails({ silent: true });
                             }}
                             onError={(msg) =>
                               pushToast({ type: "error", title: msg })
@@ -819,12 +1186,12 @@ export default function CompanyDetailsPage() {
             </div>
           </section>
 
-          {/* B. Company Owners & C. Additional Information */}
+          {/* C. Company Owners & D. Additional Information */}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <section className="rounded-md border border-slate-200 bg-white shadow-xs">
               <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
                 <h2 className="text-sm font-semibold text-slate-900">
-                  B. Company Owners
+                  C. Company Owners
                 </h2>
                 {canManageOwners && (
                   <Button
@@ -902,12 +1269,96 @@ export default function CompanyDetailsPage() {
                   ))}
                 </div>
               )}
+
+              {/* Company Owned – Additional Documents */}
+              <div className="border-t border-slate-200 px-5 py-4">
+                <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Company Owner &ndash; Additional Documents
+                </h3>
+                <div className="divide-y divide-slate-200 rounded border border-slate-200">
+                  {COMPANY_OWNED_DOC_CATEGORIES.map((cat) => {
+                    const doc =
+                      details.documents.find((d) => d.category === cat) ?? null;
+                    return (
+                      <div
+                        key={cat}
+                        className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-medium text-slate-900">
+                              {CATEGORY_LABELS[cat]}
+                            </span>
+                            <span
+                              className={`inline-flex rounded border px-2 py-0.5 text-[11px] font-medium ${doc
+                                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                : "border-slate-200 bg-slate-50 text-slate-600"
+                                }`}
+                            >
+                              {doc ? "Uploaded" : "Missing"}
+                            </span>
+                          </div>
+                          {doc && <DocumentMetaBadge doc={doc} />}
+                        </div>
+
+                        <div>
+                          {doc ? (
+                            <DocumentRowActions
+                              doc={doc}
+                              onPreview={setPreviewDoc}
+                              onReplace={(d) => {
+                                setDocDefaultCategory(d.category);
+                                setReplacingDoc(d);
+                                setDocUploadOpen(true);
+                              }}
+                              onDeleted={(docId) => {
+                                setDetails((prev) =>
+                                  prev
+                                    ? {
+                                      ...prev,
+                                      documents: removeDocumentFromList(
+                                        prev.documents,
+                                        docId
+                                      ),
+                                    }
+                                    : prev
+                                );
+                                pushToast({
+                                  type: "success",
+                                  title: "Document deleted",
+                                });
+                                void loadDetails({ silent: true });
+                              }}
+                              onError={(msg) =>
+                                pushToast({ type: "error", title: msg })
+                              }
+                            />
+                          ) : canUploadDocs ? (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => {
+                                setReplacingDoc(null);
+                                setDocDefaultCategory(cat);
+                                setDocUploadOpen(true);
+                              }}
+                            >
+                              <Upload className="h-3.5 w-3.5" />
+                              <span>Upload</span>
+                            </Button>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             </section>
 
             <section className="rounded-md border border-slate-200 bg-white shadow-xs">
               <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
                 <h2 className="text-sm font-semibold text-slate-900">
-                  C. Additional Information
+                  D. Additional Information (Credentials)
                 </h2>
                 {canManageFields && (
                   <Button
@@ -915,78 +1366,130 @@ export default function CompanyDetailsPage() {
                     size="sm"
                     onClick={() => {
                       setEditingField(null);
-                      setFieldName("");
-                      setFieldValue("");
+                      setCredTitle("");
+                      setCredUsername("");
+                      setCredPassword("");
+                      setShowModalPassword(false);
                       setFieldItemErrors({});
                       setFieldItemGeneralError(null);
                       setFieldModalOpen(true);
                     }}
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    <span>Add Field</span>
+                    <span>Add Credential</span>
                   </Button>
                 )}
               </div>
               {details.additionalFields.length === 0 ? (
                 <p className="p-5 text-xs text-slate-500">
-                  No custom fields added.
+                  No credentials added.
                 </p>
               ) : (
                 <div className="divide-y divide-slate-200">
-                  {details.additionalFields.map((field) => (
-                    <div
-                      key={field.id}
-                      className="flex items-center justify-between gap-2 px-5 py-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold uppercase text-slate-500">
-                          {field.fieldName}
-                        </p>
-                        <p className="text-sm text-slate-900 break-words">
-                          {field.fieldValue}
-                        </p>
-                      </div>
-                      {canManageFields && (
-                        <div className="flex items-center gap-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => {
-                              setEditingField(field);
-                              setFieldName(field.fieldName);
-                              setFieldValue(field.fieldValue);
-                              setFieldItemErrors({});
-                              setFieldItemGeneralError(null);
-                              setFieldModalOpen(true);
-                            }}
-                          >
-                            <Edit2 className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-rose-700 hover:bg-rose-50"
-                            onClick={() => setDeletingField(field)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
+                  {details.additionalFields.map((field) => {
+                    const isRevealed = field.id in revealedPasswords;
+                    const isRevealing = Boolean(revealingIds[field.id]);
+                    return (
+                      <div
+                        key={field.id}
+                        className="flex items-start justify-between gap-2 px-5 py-3"
+                      >
+                        <div className="min-w-0 space-y-0.5 text-xs">
+                          <p className="text-sm font-semibold text-slate-900 break-words">
+                            {field.title}
+                          </p>
+                          <p className="text-slate-600 break-words">
+                            <span className="font-medium text-slate-500">
+                              Username:
+                            </span>{" "}
+                            {field.username || "—"}
+                          </p>
+                          <div className="flex items-center gap-2 text-slate-600">
+                            <span className="font-medium text-slate-500">
+                              Password:
+                            </span>
+                            <span className="font-mono text-slate-800">
+                              {isRevealed
+                                ? revealedPasswords[field.id] || "—"
+                                : field.maskedPassword || "—"}
+                            </span>
+                            {field.hasPassword && (
+                              <button
+                                type="button"
+                                disabled={isRevealing}
+                                onClick={() =>
+                                  void handleToggleRevealPassword(field)
+                                }
+                                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[#0284c7] hover:bg-sky-50 cursor-pointer disabled:opacity-50"
+                                title={
+                                  isRevealed
+                                    ? "Hide password"
+                                    : "Show password"
+                                }
+                              >
+                                {isRevealed ? (
+                                  <>
+                                    <EyeOff className="h-3 w-3" />
+                                    <span>Hide</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Eye className="h-3 w-3" />
+                                    <span>
+                                      {isRevealing ? "Loading..." : "Show"}
+                                    </span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      )}
-                    </div>
-                  ))}
+                        {canManageFields && (
+                          <div className="flex shrink-0 items-center gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                setEditingField(field);
+                                setCredTitle(field.title);
+                                setCredUsername(field.username);
+                                setCredPassword("");
+                                setShowModalPassword(false);
+                                setFieldItemErrors({});
+                                setFieldItemGeneralError(null);
+                                setFieldModalOpen(true);
+                              }}
+                              title="Edit Credential"
+                            >
+                              <Edit2 className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="text-rose-700 hover:bg-rose-50"
+                              onClick={() => setDeletingField(field)}
+                              title="Delete Credential"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </section>
           </div>
 
-          {/* D. Employees */}
+          {/* E. Employees */}
           {canViewEmployees && (
             <section className="rounded-md border border-slate-200 bg-white shadow-xs">
               <div className="flex flex-col gap-3 border-b border-slate-200 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-2">
                   <Users className="h-4 w-4 text-[#0f2440]" />
                   <h2 className="text-sm font-semibold text-slate-900">
-                    D. Employees
+                    E. Employees
                   </h2>
                 </div>
                 {canCreateEmployee && (
@@ -1040,11 +1543,12 @@ export default function CompanyDetailsPage() {
                   className="h-9 rounded-md border border-slate-300 bg-white px-2.5 text-xs"
                 >
                   <option value="">All Document Categories</option>
-                  <option value="LABOUR_CARD">Labour Card</option>
                   <option value="EMIRATES_ID">Emirates ID</option>
                   <option value="PASSPORT">Passport</option>
+                  <option value="LABOUR_CARD">Labour Card</option>
                   <option value="RESIDENCY">Residency</option>
                   <option value="PHOTO">Photo</option>
+                  <option value="CONTRACT">Contract</option>
                 </select>
               </div>
 
@@ -1080,9 +1584,15 @@ export default function CompanyDetailsPage() {
                             <div>{emp.phone || "—"}</div>
                           </td>
                           <td className="px-4 py-3 whitespace-nowrap text-slate-700">
-                            {emp.expiryDate
-                              ? formatDisplayDate(emp.expiryDate)
-                              : "—"}
+                            {(() => {
+                              const displayDate =
+                                emp.emiratesIdExpiryDate ??
+                                emp.labourCardDate ??
+                                emp.expiryDate;
+                              return displayDate
+                                ? formatDisplayDate(displayDate)
+                                : "—";
+                            })()}
                           </td>
                           <td className="px-4 py-3 whitespace-nowrap">
                             <div className="flex items-center gap-2">
@@ -1090,7 +1600,7 @@ export default function CompanyDetailsPage() {
                                 indicator={emp.expiryIndicator}
                               />
                               <span className="text-xs text-slate-500">
-                                {emp.documentCount ?? 0}/5 docs
+                                {emp.documentCount ?? 0}/6 docs
                               </span>
                             </div>
                           </td>
@@ -1138,12 +1648,12 @@ export default function CompanyDetailsPage() {
             </section>
           )}
 
-          {/* E. Notifications */}
+          {/* F. Notifications */}
           <section className="rounded-md border border-slate-200 bg-white shadow-xs">
             <div className="flex items-center gap-2 border-b border-slate-200 px-5 py-3.5">
               <Bell className="h-4 w-4 text-[#0f2440]" />
               <h2 className="text-sm font-semibold text-slate-900">
-                E. Company &amp; Employee Expiry Alerts
+                F. Company &amp; Employee Expiry Alerts
               </h2>
             </div>
             {details.notifications.length === 0 ? (
@@ -1183,9 +1693,11 @@ export default function CompanyDetailsPage() {
         open={editCompanyOpen}
         editingCompany={details?.company}
         onClose={() => setEditCompanyOpen(false)}
-        onSaved={() => {
+        onSaved={(updatedCompany) => {
+          setDetails((prev) =>
+            prev ? { ...prev, company: updatedCompany } : prev
+          );
           pushToast({ type: "success", title: "Company updated" });
-          void loadDetails();
         }}
       />
 
@@ -1247,18 +1759,21 @@ export default function CompanyDetailsPage() {
               <div className="flex justify-end gap-2 pt-2">
                 <Button
                   variant="secondary"
+                  disabled={savingOwner}
                   onClick={() => setOwnerModalOpen(false)}
                 >
                   Cancel
                 </Button>
-                <Button type="submit">Save Owner</Button>
+                <Button type="submit" disabled={savingOwner}>
+                  {savingOwner ? "Saving..." : "Save Owner"}
+                </Button>
               </div>
             </form>
           </div>
         </div>
       )}
 
-      {/* Additional Field Modal */}
+      {/* Additional Field / Credential Modal */}
       {fieldModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
@@ -1267,7 +1782,7 @@ export default function CompanyDetailsPage() {
         >
           <div className="w-full max-w-md rounded-md border border-slate-200 bg-white p-5 shadow-xl">
             <h2 className="mb-4 text-base font-semibold text-slate-900">
-              {editingField ? "Edit Field" : "Add Custom Field"}
+              {editingField ? "Edit Credential" : "Add Credential"}
             </h2>
             <form onSubmit={handleSaveField} noValidate className="space-y-3">
               {fieldItemGeneralError && (
@@ -1276,33 +1791,82 @@ export default function CompanyDetailsPage() {
                 </div>
               )}
               <Input
-                label="Field Name"
+                label="Title"
                 required
-                value={fieldName}
-                error={fieldItemErrors.fieldName}
+                placeholder="e.g. Challan Pass"
+                value={credTitle}
+                error={fieldItemErrors.title}
                 onChange={(e) => {
-                  setFieldName(e.target.value);
-                  setFieldItemErrors((p) => ({ ...p, fieldName: "" }));
+                  setCredTitle(e.target.value);
+                  setFieldItemErrors((p) => ({ ...p, title: "" }));
                 }}
               />
               <Input
-                label="Field Value"
+                label="Username"
                 required
-                value={fieldValue}
-                error={fieldItemErrors.fieldValue}
+                placeholder="e.g. admin123"
+                value={credUsername}
+                error={fieldItemErrors.username}
                 onChange={(e) => {
-                  setFieldValue(e.target.value);
-                  setFieldItemErrors((p) => ({ ...p, fieldValue: "" }));
+                  setCredUsername(e.target.value);
+                  setFieldItemErrors((p) => ({ ...p, username: "" }));
                 }}
               />
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                  Password {!editingField && <span className="text-rose-600">*</span>}
+                </label>
+                <div className="relative">
+                  <input
+                    type={showModalPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    value={credPassword}
+                    placeholder={
+                      editingField
+                        ? "Leave blank to keep existing password"
+                        : "Enter password"
+                    }
+                    onChange={(e) => {
+                      setCredPassword(e.target.value);
+                      setFieldItemErrors((p) => ({ ...p, password: "" }));
+                    }}
+                    className={`block w-full rounded-md border bg-white py-2 pr-10 pl-3 text-sm text-slate-900 focus:outline-none focus:ring-2 ${fieldItemErrors.password
+                      ? "border-rose-500 focus:border-rose-500 focus:ring-rose-200"
+                      : "border-slate-300 focus:border-[#0f2440] focus:ring-[#0f2440]/15"
+                      }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowModalPassword((prev) => !prev)}
+                    className="absolute inset-y-0 right-2 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
+                    aria-label={
+                      showModalPassword ? "Hide password" : "Show password"
+                    }
+                  >
+                    {showModalPassword ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+                {fieldItemErrors.password && (
+                  <p className="mt-1 text-xs text-rose-600">
+                    {fieldItemErrors.password}
+                  </p>
+                )}
+              </div>
               <div className="flex justify-end gap-2 pt-2">
                 <Button
                   variant="secondary"
+                  disabled={savingField}
                   onClick={() => setFieldModalOpen(false)}
                 >
                   Cancel
                 </Button>
-                <Button type="submit">Save Field</Button>
+                <Button type="submit" disabled={savingField}>
+                  {savingField ? "Saving..." : "Save Credential"}
+                </Button>
               </div>
             </form>
           </div>
@@ -1321,7 +1885,7 @@ export default function CompanyDetailsPage() {
             title: editingEmployee ? "Employee updated" : "Employee added",
           });
           void loadEmployees();
-          void loadDetails();
+          void loadDetails({ silent: true });
         }}
       />
 
@@ -1330,7 +1894,7 @@ export default function CompanyDetailsPage() {
         open={docUploadOpen}
         entityType="COMPANY"
         companyId={companyId}
-        categories={COMPANY_DOC_CATEGORIES}
+        categories={COMPANY_UPLOADABLE_DOC_CATEGORIES}
         defaultCategory={docDefaultCategory}
         replacingDocument={replacingDoc}
         onClose={() => {
@@ -1341,13 +1905,13 @@ export default function CompanyDetailsPage() {
           setDetails((prev) =>
             prev
               ? {
-                  ...prev,
-                  documents: mergeSavedDocument(prev.documents, saved),
-                }
+                ...prev,
+                documents: mergeSavedDocument(prev.documents, saved),
+              }
               : prev
           );
           pushToast({ type: "success", title: "Document saved" });
-          void loadDetails();
+          void loadDetails({ silent: true });
         }}
       />
       <DocumentPreviewModal
@@ -1355,15 +1919,120 @@ export default function CompanyDetailsPage() {
         onClose={() => setPreviewDoc(null)}
       />
 
+      {/* E-Channel Dates Modal */}
+      {eChannelModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="fixed inset-0"
+            onClick={() => {
+              if (!savingEChannel) setEChannelModalOpen(false);
+            }}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 w-full max-w-md rounded-md border border-slate-200 bg-white p-5 shadow-xl">
+            <h2 className="mb-1 text-base font-semibold text-slate-900">
+              E-Channel Dates
+            </h2>
+            <p className="mb-4 text-xs text-slate-500">
+              Manage the issue date and expiry date for E-Channel.
+            </p>
+            <form
+              onSubmit={handleSaveEChannelDates}
+              noValidate
+              className="space-y-4"
+            >
+              {eChannelGeneralError && (
+                <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                  {eChannelGeneralError}
+                </div>
+              )}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                    Issue Date
+                  </label>
+                  <input
+                    type="date"
+                    value={eChannelIssueDate}
+                    onChange={(e) => {
+                      setEChannelIssueDate(e.target.value);
+                      setEChannelFieldErrors((p) => ({ ...p, issueDate: "" }));
+                    }}
+                    className={`block w-full rounded-md border bg-white px-3 py-2 text-sm text-slate-900 ${eChannelFieldErrors.issueDate
+                        ? "border-rose-500"
+                        : "border-slate-300"
+                      }`}
+                  />
+                  {eChannelFieldErrors.issueDate && (
+                    <p className="mt-1 text-xs text-rose-600">
+                      {eChannelFieldErrors.issueDate}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                    Expiry Date
+                  </label>
+                  <input
+                    type="date"
+                    value={eChannelExpiryDate}
+                    onChange={(e) => {
+                      setEChannelExpiryDate(e.target.value);
+                      setEChannelFieldErrors((p) => ({
+                        ...p,
+                        expiryDate: "",
+                      }));
+                    }}
+                    className={`block w-full rounded-md border bg-white px-3 py-2 text-sm text-slate-900 ${eChannelFieldErrors.expiryDate
+                        ? "border-rose-500"
+                        : "border-slate-300"
+                      }`}
+                  />
+                  {eChannelFieldErrors.expiryDate && (
+                    <p className="mt-1 text-xs text-rose-600">
+                      {eChannelFieldErrors.expiryDate}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+                <Button
+                  variant="secondary"
+                  disabled={savingEChannel}
+                  onClick={() => setEChannelModalOpen(false)}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={savingEChannel}>
+                  {savingEChannel ? "Saving..." : "Save Dates"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Confirm Dialogs */}
       <ConfirmDialog
         open={deleteCompanyOpen}
         title="Archive Company"
         description={`Are you sure you want to archive "${details?.company.name}"? Associated records and audit history will be preserved safely.`}
         confirmLabel="Archive Company"
+        loadingLabel="Deleting..."
         confirmVariant="danger"
+        loading={confirmBusy}
+        error={confirmError}
         onConfirm={() => void handleDeleteCompany()}
-        onCancel={() => setDeleteCompanyOpen(false)}
+        onCancel={() => {
+          if (!confirmBusy) {
+            setConfirmError(null);
+            setDeleteCompanyOpen(false);
+          }
+        }}
       />
 
       <ConfirmDialog
@@ -1371,51 +2040,103 @@ export default function CompanyDetailsPage() {
         title="Delete Owner"
         description={`Remove owner "${deletingOwner?.name}" from this company?`}
         confirmLabel="Delete Owner"
+        loadingLabel="Deleting..."
         confirmVariant="danger"
+        loading={confirmBusy}
+        error={confirmError}
         onConfirm={() => {
-          if (!deletingOwner) return;
+          if (!deletingOwner || confirmLockRef.current || confirmBusy) return;
+          confirmLockRef.current = true;
+          setConfirmBusy(true);
+          setConfirmError(null);
           void companyService
             .deleteOwner(companyId, deletingOwner.id)
             .then(() => {
+              const removedId = deletingOwner.id;
               setDeletingOwner(null);
+              setDetails((prev) =>
+                prev
+                  ? {
+                    ...prev,
+                    owners: prev.owners.filter((o) => o.id !== removedId),
+                  }
+                  : prev
+              );
               pushToast({ type: "success", title: "Owner deleted" });
-              return loadDetails();
             })
-            .catch((err) =>
+            .catch((err) => {
+              const msg = getApiErrorMessage(err);
+              setConfirmError(msg);
               pushToast({
                 type: "error",
                 title: "Failed",
-                description: getApiErrorMessage(err),
-              })
-            );
+                description: msg,
+              });
+            })
+            .finally(() => {
+              confirmLockRef.current = false;
+              setConfirmBusy(false);
+            });
         }}
-        onCancel={() => setDeletingOwner(null)}
+        onCancel={() => {
+          if (!confirmBusy) {
+            setConfirmError(null);
+            setDeletingOwner(null);
+          }
+        }}
       />
 
       <ConfirmDialog
         open={Boolean(deletingField)}
-        title="Delete Custom Field"
-        description={`Delete custom field "${deletingField?.fieldName}"?`}
-        confirmLabel="Delete Field"
+        title="Delete Credential"
+        description={`Delete credential "${deletingField?.title}"?`}
+        confirmLabel="Delete Credential"
+        loadingLabel="Deleting..."
         confirmVariant="danger"
+        loading={confirmBusy}
+        error={confirmError}
         onConfirm={() => {
-          if (!deletingField) return;
+          if (!deletingField || confirmLockRef.current || confirmBusy) return;
+          confirmLockRef.current = true;
+          setConfirmBusy(true);
+          setConfirmError(null);
           void companyService
             .deleteAdditionalField(companyId, deletingField.id)
             .then(() => {
+              const removedId = deletingField.id;
               setDeletingField(null);
-              pushToast({ type: "success", title: "Field deleted" });
-              return loadDetails();
+              setDetails((prev) =>
+                prev
+                  ? {
+                    ...prev,
+                    additionalFields: prev.additionalFields.filter(
+                      (f) => f.id !== removedId
+                    ),
+                  }
+                  : prev
+              );
+              pushToast({ type: "success", title: "Credential deleted" });
             })
-            .catch((err) =>
+            .catch((err) => {
+              const msg = getApiErrorMessage(err);
+              setConfirmError(msg);
               pushToast({
                 type: "error",
                 title: "Failed",
-                description: getApiErrorMessage(err),
-              })
-            );
+                description: msg,
+              });
+            })
+            .finally(() => {
+              confirmLockRef.current = false;
+              setConfirmBusy(false);
+            });
         }}
-        onCancel={() => setDeletingField(null)}
+        onCancel={() => {
+          if (!confirmBusy) {
+            setConfirmError(null);
+            setDeletingField(null);
+          }
+        }}
       />
 
       <ConfirmDialog
@@ -1423,26 +2144,43 @@ export default function CompanyDetailsPage() {
         title="Archive Employee"
         description={`Archive employee "${deletingEmployee?.name}"? Associated work and audit history will be preserved.`}
         confirmLabel="Archive Employee"
+        loadingLabel="Deleting..."
         confirmVariant="danger"
+        loading={confirmBusy}
+        error={confirmError}
         onConfirm={() => {
-          if (!deletingEmployee) return;
+          if (!deletingEmployee || confirmLockRef.current || confirmBusy) return;
+          confirmLockRef.current = true;
+          setConfirmBusy(true);
+          setConfirmError(null);
           void employeeService
             .remove(deletingEmployee.id)
             .then(() => {
               setDeletingEmployee(null);
               pushToast({ type: "success", title: "Employee archived" });
               void loadEmployees();
-              return loadDetails();
+              return loadDetails({ silent: true });
             })
-            .catch((err) =>
+            .catch((err) => {
+              const msg = getApiErrorMessage(err);
+              setConfirmError(msg);
               pushToast({
                 type: "error",
                 title: "Failed",
-                description: getApiErrorMessage(err),
-              })
-            );
+                description: msg,
+              });
+            })
+            .finally(() => {
+              confirmLockRef.current = false;
+              setConfirmBusy(false);
+            });
         }}
-        onCancel={() => setDeletingEmployee(null)}
+        onCancel={() => {
+          if (!confirmBusy) {
+            setConfirmError(null);
+            setDeletingEmployee(null);
+          }
+        }}
       />
 
       <ToastContainer

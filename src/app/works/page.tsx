@@ -1,6 +1,13 @@
 "use client";
 
-import React, { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { AlertTriangle, History, Plus, UploadCloud, X } from "lucide-react";
 import {
   CreateWorkInput,
@@ -32,7 +39,6 @@ import { AddWorkModal } from "@/components/works/AddWorkModal";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ToastContainer } from "@/components/ui/ToastContainer";
 import { Button } from "@/components/ui/Button";
-import { Pagination } from "@/components/ui/Pagination";
 import { Skeleton } from "@/components/ui/Skeleton";
 
 const INITIAL_FILTERS: WorkFilterState = {
@@ -66,10 +72,11 @@ export default function WorksPage() {
   const canDeleteWork = can("works.delete");
   const canCreateCompany = can("companies.create");
 
-  const [viewMode, setViewMode] = useState<DateViewMode>("today");
+  const [viewMode, setViewMode] = useState<DateViewMode>("all");
   const [selectedDate, setSelectedDate] = useState<string>("");
   const [filters, setFilters] = useState<WorkFilterState>(INITIAL_FILTERS);
   const [page, setPage] = useState(1);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
   const todayDate = useMemo(
     () => (isClient ? getTodayLocalDate() : ""),
@@ -84,6 +91,10 @@ export default function WorksPage() {
     useState<Work | null>(null);
   const [pendingTransition, setPendingTransition] =
     useState<PendingStatusTransition | null>(null);
+  const [updatingWorkId, setUpdatingWorkId] = useState<string | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+  const actionLockRef = useRef(false);
 
   const [historyWork, setHistoryWork] = useState<Work | null>(null);
   const [historyItems, setHistoryItems] = useState<WorkHistoryItem[]>([]);
@@ -103,6 +114,9 @@ export default function WorksPage() {
     companies,
     meta,
     isLoaded,
+    isLoadingMore,
+    setIsLoadingMore,
+    hasMore,
     error,
     reloadWorks,
     reloadCompanies,
@@ -118,6 +132,28 @@ export default function WorksPage() {
     page,
     enabled: Boolean(admin) && canViewWorks,
   });
+
+  const handleLoadMore = useCallback(() => {
+    if (!hasMore || isLoadingMore || !isLoaded) return;
+    setIsLoadingMore(true);
+    setPage((prev) => prev + 1);
+  }, [hasMore, isLoaded, isLoadingMore, setIsLoadingMore]);
+
+  useEffect(() => {
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel || !hasMore || isLoadingMore || !isLoaded) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          handleLoadMore();
+        }
+      },
+      { rootMargin: "240px" }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [handleLoadMore, hasMore, isLoaded, isLoadingMore]);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((item) => item.id !== id));
@@ -202,27 +238,40 @@ export default function WorksPage() {
   );
 
   const handleConfirmComplete = useCallback(async () => {
-    if (!pendingCompletionWork) return;
+    if (!pendingCompletionWork || actionLockRef.current) return;
     const target = pendingCompletionWork;
-    setPendingCompletionWork(null);
+    actionLockRef.current = true;
+    setConfirmBusy(true);
+    setConfirmError(null);
+    setUpdatingWorkId(target.id);
     try {
       await completeWork(target.id);
+      setPendingCompletionWork(null);
       pushToast({
         type: "success",
         title: "Work marked as complete",
         description: `${target.companyName} is now Complete. You can now update its status.`,
       });
     } catch (err) {
+      const msg = getApiErrorMessage(err);
+      setConfirmError(msg);
       pushToast({
         type: "error",
         title: "Unable to mark work complete",
-        description: getApiErrorMessage(err),
+        description: msg,
       });
+    } finally {
+      actionLockRef.current = false;
+      setConfirmBusy(false);
+      setUpdatingWorkId(null);
     }
   }, [completeWork, pendingCompletionWork, pushToast]);
 
   const executeStatusUpdate = useCallback(
-    async (work: Work, nextStatus: WorkStatus) => {
+    async (work: Work, nextStatus: WorkStatus): Promise<boolean> => {
+      if (actionLockRef.current) return false;
+      actionLockRef.current = true;
+      setUpdatingWorkId(work.id);
       try {
         await updateWorkStatus(work.id, nextStatus);
         pushToast({
@@ -230,12 +279,19 @@ export default function WorksPage() {
           title: "Work status updated",
           description: `${work.companyName} is now ${WORK_STATUS_META[nextStatus].label}.`,
         });
+        return true;
       } catch (err) {
+        const msg = getApiErrorMessage(err);
+        setConfirmError(msg);
         pushToast({
           type: "error",
           title: "Unable to update status",
-          description: getApiErrorMessage(err),
+          description: msg,
         });
+        return false;
+      } finally {
+        actionLockRef.current = false;
+        setUpdatingWorkId(null);
       }
     },
     [pushToast, updateWorkStatus]
@@ -243,6 +299,7 @@ export default function WorksPage() {
 
   const handleSelectNextStatus = useCallback(
     (work: Work, nextStatus: WorkStatus) => {
+      if (actionLockRef.current) return;
       if (work.completionStatus !== "complete") {
         pushToast({
           type: "error",
@@ -253,6 +310,7 @@ export default function WorksPage() {
         return;
       }
       if (requiresTransitionConfirmation(nextStatus)) {
+        setConfirmError(null);
         setPendingTransition({ work, nextStatus });
         return;
       }
@@ -260,6 +318,42 @@ export default function WorksPage() {
     },
     [executeStatusUpdate, pushToast]
   );
+
+  const handleConfirmStatusTransition = useCallback(async () => {
+    if (!pendingTransition || confirmBusy) return;
+    const { work, nextStatus } = pendingTransition;
+    setConfirmBusy(true);
+    setConfirmError(null);
+    const ok = await executeStatusUpdate(work, nextStatus);
+    setConfirmBusy(false);
+    if (ok) {
+      setPendingTransition(null);
+    }
+  }, [confirmBusy, executeStatusUpdate, pendingTransition]);
+
+  const handleConfirmDeleteWork = useCallback(async () => {
+    if (!deletingWork || actionLockRef.current) return;
+    const target = deletingWork;
+    actionLockRef.current = true;
+    setConfirmBusy(true);
+    setConfirmError(null);
+    try {
+      await deleteWork(target.id);
+      setDeletingWork(null);
+      pushToast({ type: "success", title: "Work archived" });
+    } catch (err) {
+      const msg = getApiErrorMessage(err);
+      setConfirmError(msg);
+      pushToast({
+        type: "error",
+        title: "Delete failed",
+        description: msg,
+      });
+    } finally {
+      actionLockRef.current = false;
+      setConfirmBusy(false);
+    }
+  }, [deleteWork, deletingWork, pushToast]);
 
   const handleOpenHistory = useCallback(
     async (work: Work) => {
@@ -393,7 +487,10 @@ export default function WorksPage() {
           works={works}
           totalWorksCount={meta.total}
           isLoaded={isLoaded}
+          isLoadingMore={isLoadingMore}
+          hasMore={hasMore}
           viewMode={viewMode}
+          todayDate={todayDate}
           selectedDate={effectiveSelectedDate}
           filters={filters}
           hasActiveFilters={hasActiveFilters}
@@ -402,8 +499,10 @@ export default function WorksPage() {
           canUpdateStatus={canUpdateStatus}
           canEdit={canEditWork}
           canDelete={canDeleteWork}
+          updatingWorkId={updatingWorkId}
           onRequestComplete={(work) => {
-            if (work.completionStatus !== "complete") {
+            if (work.completionStatus !== "complete" && !actionLockRef.current) {
+              setConfirmError(null);
               setPendingCompletionWork(work);
             }
           }}
@@ -413,15 +512,19 @@ export default function WorksPage() {
             setEditingWork(work);
             setAddModalOpen(true);
           }}
-          onDeleteWork={(work) => setDeletingWork(work)}
+          onDeleteWork={(work) => {
+            setConfirmError(null);
+            setDeletingWork(work);
+          }}
           onOpenAddWork={() => {
             setEditingWork(null);
             setAddModalOpen(true);
           }}
           onClearFilters={handleClearFilters}
+          onLoadMore={handleLoadMore}
         />
 
-        <Pagination meta={meta} onPageChange={setPage} />
+        <div ref={loadMoreSentinelRef} className="h-2" aria-hidden="true" />
       </div>
 
       <AddWorkModal
@@ -460,11 +563,19 @@ export default function WorksPage() {
           ) : undefined
         }
         confirmLabel="Confirm Complete"
+        loadingLabel="Processing..."
         cancelLabel="Cancel"
         confirmVariant="primary"
         tone="confirm"
+        loading={confirmBusy}
+        error={confirmError}
         onConfirm={() => void handleConfirmComplete()}
-        onCancel={() => setPendingCompletionWork(null)}
+        onCancel={() => {
+          if (!confirmBusy) {
+            setConfirmError(null);
+            setPendingCompletionWork(null);
+          }
+        }}
       />
 
       <ConfirmDialog
@@ -484,16 +595,19 @@ export default function WorksPage() {
             ? `Mark as ${WORK_STATUS_META[pendingTransition.nextStatus].label}`
             : "Confirm"
         }
+        loadingLabel="Updating..."
         confirmVariant={
           pendingTransition?.nextStatus === "rejected" ? "danger" : "primary"
         }
-        onConfirm={() => {
-          if (!pendingTransition) return;
-          const { work, nextStatus } = pendingTransition;
-          setPendingTransition(null);
-          void executeStatusUpdate(work, nextStatus);
+        loading={confirmBusy}
+        error={confirmError}
+        onConfirm={() => void handleConfirmStatusTransition()}
+        onCancel={() => {
+          if (!confirmBusy) {
+            setConfirmError(null);
+            setPendingTransition(null);
+          }
         }}
-        onCancel={() => setPendingTransition(null)}
       />
 
       <ConfirmDialog
@@ -505,24 +619,17 @@ export default function WorksPage() {
             : ""
         }
         confirmLabel="Archive Work"
+        loadingLabel="Deleting..."
         confirmVariant="danger"
-        onConfirm={() => {
-          if (!deletingWork) return;
-          const id = deletingWork.id;
-          setDeletingWork(null);
-          void deleteWork(id)
-            .then(() =>
-              pushToast({ type: "success", title: "Work archived" })
-            )
-            .catch((err) =>
-              pushToast({
-                type: "error",
-                title: "Delete failed",
-                description: getApiErrorMessage(err),
-              })
-            );
+        loading={confirmBusy}
+        error={confirmError}
+        onConfirm={() => void handleConfirmDeleteWork()}
+        onCancel={() => {
+          if (!confirmBusy) {
+            setConfirmError(null);
+            setDeletingWork(null);
+          }
         }}
-        onCancel={() => setDeletingWork(null)}
       />
 
       {/* Work History Modal */}

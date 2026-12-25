@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -44,6 +44,17 @@ export function Sidebar({
 }: SidebarProps) {
   const pathname = usePathname();
   const { admin, can, unreadNotificationsCount, logout } = useAuth();
+  const [signingOut, setSigningOut] = useState(false);
+
+  const handleLogout = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await logout();
+    } finally {
+      setSigningOut(false);
+    }
+  };
 
   const mainNavItems: NavItem[] = [
     {
@@ -251,8 +262,9 @@ export function Sidebar({
               </button>
               <button
                 type="button"
-                onClick={() => void logout()}
-                className="flex w-full items-center justify-center rounded-md p-2 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                disabled={signingOut}
+                onClick={() => void handleLogout()}
+                className="flex w-full items-center justify-center rounded-md p-2 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer disabled:pointer-events-none disabled:opacity-50"
                 aria-label="Sign out"
                 title="Sign out"
               >
@@ -278,11 +290,12 @@ export function Sidebar({
               )}
               <button
                 type="button"
-                onClick={() => void logout()}
-                className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 hover:text-white cursor-pointer"
+                disabled={signingOut}
+                onClick={() => void handleLogout()}
+                className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 hover:text-white cursor-pointer disabled:pointer-events-none disabled:opacity-50"
               >
                 <LogOut className="h-4 w-4 text-slate-300" />
-                <span>Sign Out</span>
+                <span>{signingOut ? "Signing out..." : "Sign Out"}</span>
               </button>
             </>
           )}

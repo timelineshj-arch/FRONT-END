@@ -27,39 +27,46 @@ import { Skeleton, StatCardSkeleton } from "@/components/ui/Skeleton";
 import { ToastContainer } from "@/components/ui/ToastContainer";
 import { ToastMessage } from "@/types/work";
 
-function MilestoneBadge({ milestone }: { milestone: NotificationMilestone }) {
-  switch (milestone) {
-    case "DAYS_30":
-      return (
-        <span className="inline-flex rounded border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-800">
-          30 Days
-        </span>
-      );
-    case "DAYS_7":
-      return (
-        <span className="inline-flex rounded border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
-          7 Days
-        </span>
-      );
-    case "DAY_1":
-      return (
-        <span className="inline-flex rounded border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-xs font-medium text-orange-800">
-          1 Day
-        </span>
-      );
-    case "EXPIRY_DAY":
-      return (
-        <span className="inline-flex rounded border border-orange-300 bg-orange-100 px-2.5 py-0.5 text-xs font-medium text-orange-900">
-          Expires Today
-        </span>
-      );
-    case "EXPIRED":
-      return (
-        <span className="inline-flex rounded border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-medium text-rose-800">
-          Expired
-        </span>
-      );
+function MilestoneBadge({
+  milestone,
+  daysRemaining,
+}: {
+  milestone: NotificationMilestone;
+  daysRemaining: number;
+}) {
+  if (daysRemaining < 0 || milestone === "EXPIRED") {
+    return (
+      <span className="inline-flex rounded border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-medium text-rose-800">
+        Expired
+      </span>
+    );
   }
+  if (daysRemaining === 0 || milestone === "EXPIRY_DAY") {
+    return (
+      <span className="inline-flex rounded border border-orange-300 bg-orange-100 px-2.5 py-0.5 text-xs font-medium text-orange-900">
+        Expires Today
+      </span>
+    );
+  }
+  if (daysRemaining === 1) {
+    return (
+      <span className="inline-flex rounded border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-xs font-medium text-orange-800">
+        1 Day
+      </span>
+    );
+  }
+  if (daysRemaining <= 7) {
+    return (
+      <span className="inline-flex rounded border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+        {daysRemaining} Days
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex rounded border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-800">
+      {daysRemaining} Days
+    </span>
+  );
 }
 
 export default function NotificationsPage() {
@@ -81,6 +88,8 @@ export default function NotificationsPage() {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [runningCheck, setRunningCheck] = useState(false);
+  const [markingId, setMarkingId] = useState<string | null>(null);
+  const [markingAll, setMarkingAll] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const canManage = can("notifications.manage");
@@ -163,6 +172,8 @@ export default function NotificationsPage() {
   }, [debouncedSearch, entityType, milestone, page, readState]);
 
   const handleMarkRead = async (id: string) => {
+    if (markingId === id || markingAll) return;
+    setMarkingId(id);
     try {
       await notificationService.markRead(id);
       await loadData();
@@ -172,10 +183,14 @@ export default function NotificationsPage() {
         title: "Action failed",
         description: getApiErrorMessage(err),
       });
+    } finally {
+      setMarkingId(null);
     }
   };
 
   const handleMarkAllRead = async () => {
+    if (markingAll) return;
+    setMarkingAll(true);
     try {
       await notificationService.markAllRead();
       pushToast({ type: "success", title: "All notifications marked as read" });
@@ -186,6 +201,8 @@ export default function NotificationsPage() {
         title: "Action failed",
         description: getApiErrorMessage(err),
       });
+    } finally {
+      setMarkingAll(false);
     }
   };
 
@@ -232,10 +249,11 @@ export default function NotificationsPage() {
             <Button
               variant="primary"
               size="sm"
+              disabled={markingAll || runningCheck}
               onClick={() => void handleMarkAllRead()}
             >
               <CheckCheck className="h-3.5 w-3.5" />
-              <span>Mark All Read</span>
+              <span>{markingAll ? "Marking..." : "Mark All Read"}</span>
             </Button>
           </div>
         ) : undefined
@@ -407,7 +425,10 @@ export default function NotificationsPage() {
                         <span className="text-sm font-semibold text-slate-900">
                           {item.title}
                         </span>
-                        <MilestoneBadge milestone={item.milestone} />
+                        <MilestoneBadge
+                          milestone={item.milestone}
+                          daysRemaining={item.daysRemaining}
+                        />
                       </div>
                       <p className="text-xs text-slate-600">{item.message}</p>
                       <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
@@ -435,9 +456,10 @@ export default function NotificationsPage() {
                         <Button
                           variant="secondary"
                           size="sm"
+                          disabled={markingId === item.id || markingAll}
                           onClick={() => void handleMarkRead(item.id)}
                         >
-                          Mark Read
+                          {markingId === item.id ? "Marking..." : "Mark Read"}
                         </Button>
                       )}
                       {detailHref && (

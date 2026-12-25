@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckSquare,
   Edit2,
@@ -161,6 +161,10 @@ export default function AdminManagementPage() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [togglingAdminId, setTogglingAdminId] = useState<string | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
+  const [deletingError, setDeletingError] = useState<string | null>(null);
+  const submitLockRef = useRef(false);
 
   const clearFieldError = (key: string) => {
     setFieldErrors((prev) => {
@@ -254,6 +258,7 @@ export default function AdminManagementPage() {
 
   const handleCreateAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current || submitting) return;
     const local: Record<string, string> = {};
     if (formName.trim().length < 2) {
       local.name = "Name must be at least 2 characters.";
@@ -273,6 +278,7 @@ export default function AdminManagementPage() {
       return;
     }
 
+    submitLockRef.current = true;
     setSubmitting(true);
     resetFormErrors();
     try {
@@ -300,13 +306,14 @@ export default function AdminManagementPage() {
         setGeneralError(unmapped[0] ?? parsed.message);
       }
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
 
   const handleUpdateAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingAdmin) return;
+    if (!editingAdmin || submitLockRef.current || submitting) return;
     const local: Record<string, string> = {};
     if (formName.trim().length < 2) {
       local.name = "Name must be at least 2 characters.";
@@ -320,6 +327,7 @@ export default function AdminManagementPage() {
       return;
     }
 
+    submitLockRef.current = true;
     setSubmitting(true);
     resetFormErrors();
     try {
@@ -341,13 +349,15 @@ export default function AdminManagementPage() {
         setGeneralError(unmapped[0] ?? parsed.message);
       }
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
 
   const handleSavePermissions = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!permissionsAdmin) return;
+    if (!permissionsAdmin || submitLockRef.current || submitting) return;
+    submitLockRef.current = true;
     setSubmitting(true);
     resetFormErrors();
     try {
@@ -359,11 +369,14 @@ export default function AdminManagementPage() {
       const parsed = parseApiError(err, "Failed to update permissions.");
       setGeneralError(parsed.message);
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
 
   const handleToggleStatus = async (target: AdminUser) => {
+    if (togglingAdminId === target.id) return;
+    setTogglingAdminId(target.id);
     try {
       await adminService.updateStatus(target.id, !target.isActive);
       pushToast({
@@ -377,12 +390,14 @@ export default function AdminManagementPage() {
         title: "Failed to change status",
         description: getApiErrorMessage(err),
       });
+    } finally {
+      setTogglingAdminId(null);
     }
   };
 
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!resetPwdAdmin) return;
+    if (!resetPwdAdmin || submitLockRef.current || submitting) return;
     const local: Record<string, string> = {};
     if (formPassword.length < 8) {
       local.newPassword = "Password must be at least 8 characters.";
@@ -396,6 +411,7 @@ export default function AdminManagementPage() {
       return;
     }
 
+    submitLockRef.current = true;
     setSubmitting(true);
     resetFormErrors();
     try {
@@ -416,23 +432,30 @@ export default function AdminManagementPage() {
         setGeneralError(unmapped[0] ?? parsed.message);
       }
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
 
   const handleDeleteAdmin = async () => {
-    if (!deletingAdmin) return;
+    if (!deletingAdmin || deletingBusy) return;
+    setDeletingBusy(true);
+    setDeletingError(null);
     try {
       await adminService.remove(deletingAdmin.id);
       setDeletingAdmin(null);
       pushToast({ type: "success", title: "Admin deleted successfully" });
       await fetchAdmins();
     } catch (err) {
+      const msg = getApiErrorMessage(err);
+      setDeletingError(msg);
       pushToast({
         type: "error",
         title: "Failed to delete admin",
-        description: getApiErrorMessage(err),
+        description: msg,
       });
+    } finally {
+      setDeletingBusy(false);
     }
   };
 
@@ -596,6 +619,7 @@ export default function AdminManagementPage() {
                                 <Button
                                   variant="ghost"
                                   size="sm"
+                                  disabled={togglingAdminId === item.id}
                                   title={
                                     item.isActive ? "Deactivate" : "Activate"
                                   }
@@ -621,7 +645,10 @@ export default function AdminManagementPage() {
                                   size="sm"
                                   title="Delete Admin"
                                   className="text-rose-700 hover:bg-rose-50"
-                                  onClick={() => setDeletingAdmin(item)}
+                                  onClick={() => {
+                                    setDeletingError(null);
+                                    setDeletingAdmin(item);
+                                  }}
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </Button>
@@ -740,6 +767,7 @@ export default function AdminManagementPage() {
               <div className="flex justify-end gap-2 border-t border-slate-200 pt-4">
                 <Button
                   variant="secondary"
+                  disabled={submitting}
                   onClick={() => setCreateOpen(false)}
                 >
                   Cancel
@@ -850,6 +878,7 @@ export default function AdminManagementPage() {
               <div className="flex justify-end gap-2 pt-2">
                 <Button
                   variant="secondary"
+                  disabled={submitting}
                   onClick={() => setEditingAdmin(null)}
                 >
                   Cancel
@@ -904,6 +933,7 @@ export default function AdminManagementPage() {
               <div className="flex justify-end gap-2 border-t border-slate-200 pt-4">
                 <Button
                   variant="secondary"
+                  disabled={submitting}
                   onClick={() => setPermissionsAdmin(null)}
                 >
                   Cancel
@@ -970,6 +1000,7 @@ export default function AdminManagementPage() {
               <div className="flex justify-end gap-2 pt-2">
                 <Button
                   variant="secondary"
+                  disabled={submitting}
                   onClick={() => setResetPwdAdmin(null)}
                 >
                   Cancel
@@ -992,9 +1023,17 @@ export default function AdminManagementPage() {
             : ""
         }
         confirmLabel="Delete Admin"
+        loadingLabel="Deleting..."
         confirmVariant="danger"
+        loading={deletingBusy}
+        error={deletingError}
         onConfirm={() => void handleDeleteAdmin()}
-        onCancel={() => setDeletingAdmin(null)}
+        onCancel={() => {
+          if (!deletingBusy) {
+            setDeletingError(null);
+            setDeletingAdmin(null);
+          }
+        }}
       />
 
       <ToastContainer

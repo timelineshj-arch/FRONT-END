@@ -41,6 +41,7 @@ export interface Company extends AuditMetadata {
   issueDate: string | null;
   expiryDate: string | null;
   tradeLicenceDate: string | null;
+  eChannelIssueDate: string | null;
   eChannelDate: string | null;
   establishmentCardDate: string | null;
   tenancyDate: string | null;
@@ -63,8 +64,10 @@ export interface CompanyOwner extends AuditMetadata {
 export interface CompanyAdditionalField extends AuditMetadata {
   id: string;
   companyId: string;
-  fieldName: string;
-  fieldValue: string;
+  title: string;
+  username: string;
+  hasPassword: boolean;
+  maskedPassword: string;
 }
 
 export type DocumentEntityType = "COMPANY" | "EMPLOYEE";
@@ -74,11 +77,14 @@ export type DocumentCategory =
   | "E_CHANNEL"
   | "ESTABLISHMENT_CARD"
   | "TENANCY"
+  | "EMIRATES_ID_COPY"
+  | "PASSPORT_COPY"
   | "LABOUR_CARD"
   | "EMIRATES_ID"
   | "PASSPORT"
   | "RESIDENCY"
   | "PHOTO"
+  | "CONTRACT"
   | "OTHER";
 
 export interface DocumentRecord extends AuditMetadata {
@@ -104,6 +110,10 @@ export interface Employee extends AuditMetadata {
   phone: string;
   issueDate: string | null;
   expiryDate: string | null;
+  emiratesIdExpiryDate?: string | null;
+  labourCardDate?: string | null;
+  labourCardIssueDate?: string | null;
+  labourCardExpiryDate?: string | null;
   labourCardNumber: string;
   emiratesIdNumber: string;
   expiryIndicator?: ExpiryIndicator;

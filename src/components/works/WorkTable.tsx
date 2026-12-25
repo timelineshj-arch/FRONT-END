@@ -18,6 +18,7 @@ interface WorkTableProps {
   canUpdateStatus?: boolean;
   canEdit?: boolean;
   canDelete?: boolean;
+  updatingWorkId?: string | null;
   onRequestComplete: (work: Work) => void;
   onSelectNextStatus: (work: Work, nextStatus: WorkStatus) => void;
   onViewHistory?: (work: Work) => void;
@@ -31,6 +32,7 @@ export function WorkTable({
   canUpdateStatus = true,
   canEdit = false,
   canDelete = false,
+  updatingWorkId = null,
   onRequestComplete,
   onSelectNextStatus,
   onViewHistory,
@@ -99,6 +101,7 @@ export function WorkTable({
                   <CompletionAction
                     work={work}
                     canComplete={canComplete}
+                    disabled={updatingWorkId === work.id}
                     onRequestComplete={onRequestComplete}
                   />
                 </td>
@@ -110,6 +113,7 @@ export function WorkTable({
                     <StatusUpdate
                       work={work}
                       canUpdateStatus={canUpdateStatus}
+                      disabled={updatingWorkId === work.id}
                       onSelectNextStatus={onSelectNextStatus}
                     />
                     {(onViewHistory ||

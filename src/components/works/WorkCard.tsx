@@ -19,6 +19,7 @@ interface WorkCardProps {
   canUpdateStatus?: boolean;
   canEdit?: boolean;
   canDelete?: boolean;
+  updatingWorkId?: string | null;
   onRequestComplete: (work: Work) => void;
   onSelectNextStatus: (work: Work, nextStatus: WorkStatus) => void;
   onViewHistory?: (work: Work) => void;
@@ -32,6 +33,7 @@ export function WorkCard({
   canUpdateStatus = true,
   canEdit = false,
   canDelete = false,
+  updatingWorkId = null,
   onRequestComplete,
   onSelectNextStatus,
   onViewHistory,
@@ -71,6 +73,7 @@ export function WorkCard({
             <CompletionAction
               work={work}
               canComplete={canComplete}
+              disabled={updatingWorkId === work.id}
               onRequestComplete={onRequestComplete}
               compact={work.completionStatus === "pending"}
             />
@@ -85,6 +88,7 @@ export function WorkCard({
             <StatusUpdate
               work={work}
               canUpdateStatus={canUpdateStatus}
+              disabled={updatingWorkId === work.id}
               onSelectNextStatus={onSelectNextStatus}
               compact
             />

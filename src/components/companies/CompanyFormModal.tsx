@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
-import { Plus, Trash2, X } from "lucide-react";
+import React, { useRef, useState } from "react";
+import { Eye, EyeOff, Plus, Trash2, X } from "lucide-react";
 import { Company } from "@/types/system";
 import { CompanyFormInput, companyService } from "@/services/company.service";
 import { parseApiError, pickUnmappedErrors } from "@/services/api";
@@ -24,12 +24,6 @@ const KNOWN_COMPANY_FIELDS = [
   "email",
   "phone",
   "alternativePhone",
-  "issueDate",
-  "expiryDate",
-  "tradeLicenceDate",
-  "eChannelDate",
-  "establishmentCardDate",
-  "tenancyDate",
 ] as const;
 
 export function CompanyFormModal({
@@ -70,33 +64,23 @@ function CompanyFormModalContent({
   const [alternativePhone, setAlternativePhone] = useState(
     editingCompany?.alternativePhone ?? ""
   );
-  const [issueDate, setIssueDate] = useState(editingCompany?.issueDate ?? "");
-  const [expiryDate, setExpiryDate] = useState(
-    editingCompany?.expiryDate ?? ""
-  );
-  const [tradeLicenceDate, setTradeLicenceDate] = useState(
-    editingCompany?.tradeLicenceDate ?? ""
-  );
-  const [eChannelDate, setEChannelDate] = useState(
-    editingCompany?.eChannelDate ?? ""
-  );
-  const [establishmentCardDate, setEstablishmentCardDate] = useState(
-    editingCompany?.establishmentCardDate ?? ""
-  );
-  const [tenancyDate, setTenancyDate] = useState(
-    editingCompany?.tenancyDate ?? ""
-  );
 
   const [owners, setOwners] = useState<
     Array<{ name: string; phone: string; email: string; emiratesId: string }>
   >([]);
   const [additionalFields, setAdditionalFields] = useState<
-    Array<{ fieldName: string; fieldValue: string }>
+    Array<{
+      title: string;
+      username: string;
+      password: string;
+      showPassword: boolean;
+    }>
   >([]);
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const submitLockRef = useRef(false);
 
   const clearFieldError = (key: string) => {
     setFieldErrors((prev) => {
@@ -109,6 +93,7 @@ function CompanyFormModalContent({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current || submitting) return;
     const localErrors: Record<string, string> = {};
     if (!name.trim()) {
       localErrors.name = "Company name is required.";
@@ -137,14 +122,18 @@ function CompanyFormModalContent({
       });
 
       additionalFields.forEach((field, idx) => {
-        const hasAny = field.fieldName.trim() || field.fieldValue.trim();
-        if (hasAny && !field.fieldName.trim()) {
-          localErrors[`additionalFields.${idx}.fieldName`] =
-            "Field name is required.";
+        const hasAny =
+          field.title.trim() || field.username.trim() || field.password;
+        if (hasAny && !field.title.trim()) {
+          localErrors[`additionalFields.${idx}.title`] = "Title is required.";
         }
-        if (hasAny && !field.fieldValue.trim()) {
-          localErrors[`additionalFields.${idx}.fieldValue`] =
-            "Field value is required.";
+        if (hasAny && !field.username.trim()) {
+          localErrors[`additionalFields.${idx}.username`] =
+            "Username is required.";
+        }
+        if (hasAny && !field.password) {
+          localErrors[`additionalFields.${idx}.password`] =
+            "Password is required.";
         }
       });
     }
@@ -155,6 +144,7 @@ function CompanyFormModalContent({
       return;
     }
 
+    submitLockRef.current = true;
     setSubmitting(true);
     setFieldErrors({});
     setGeneralError(null);
@@ -164,12 +154,6 @@ function CompanyFormModalContent({
         email: email.trim(),
         phone: phone.trim(),
         alternativePhone: alternativePhone.trim(),
-        issueDate: issueDate || null,
-        expiryDate: expiryDate || null,
-        tradeLicenceDate: tradeLicenceDate || null,
-        eChannelDate: eChannelDate || null,
-        establishmentCardDate: establishmentCardDate || null,
-        tenancyDate: tenancyDate || null,
       };
 
       if (!isEdit) {
@@ -177,9 +161,18 @@ function CompanyFormModalContent({
         if (validOwners.length > 0) {
           payload.owners = validOwners;
         }
-        const validFields = additionalFields.filter(
-          (f) => f.fieldName.trim().length > 0 && f.fieldValue.trim().length > 0
-        );
+        const validFields = additionalFields
+          .filter(
+            (f) =>
+              f.title.trim().length > 0 &&
+              f.username.trim().length > 0 &&
+              f.password.length > 0
+          )
+          .map((f) => ({
+            title: f.title.trim(),
+            username: f.username.trim(),
+            password: f.password,
+          }));
         if (validFields.length > 0) {
           payload.additionalFields = validFields;
         }
@@ -215,6 +208,7 @@ function CompanyFormModalContent({
         }
       }
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
@@ -225,7 +219,13 @@ function CompanyFormModalContent({
       role="dialog"
       aria-modal="true"
     >
-      <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
+      <div
+        className="fixed inset-0"
+        onClick={() => {
+          if (!submitting) onClose();
+        }}
+        aria-hidden="true"
+      />
       <div className="relative z-10 flex max-h-[92vh] w-full max-w-3xl flex-col rounded-md border border-slate-200 bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
           <h2 className="text-base font-semibold text-slate-900">
@@ -233,8 +233,9 @@ function CompanyFormModalContent({
           </h2>
           <button
             type="button"
+            disabled={submitting}
             onClick={onClose}
-            className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+            className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer disabled:pointer-events-none disabled:opacity-50"
           >
             <X className="h-4 w-4" />
           </button>
@@ -294,75 +295,6 @@ function CompanyFormModalContent({
                   clearFieldError("alternativePhone");
                 }}
                 placeholder="+971 4 000 0000"
-              />
-            </div>
-          </div>
-
-          {/* Document Dates */}
-          <div className="border-t border-slate-200 pt-4">
-            <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Company Documents &amp; Dates
-            </h3>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <Input
-                label="Issue Date"
-                type="date"
-                value={issueDate}
-                error={fieldErrors.issueDate}
-                onChange={(e) => {
-                  setIssueDate(e.target.value);
-                  clearFieldError("issueDate");
-                }}
-              />
-              <Input
-                label="Expiry Date"
-                type="date"
-                value={expiryDate}
-                error={fieldErrors.expiryDate}
-                onChange={(e) => {
-                  setExpiryDate(e.target.value);
-                  clearFieldError("expiryDate");
-                }}
-              />
-              <Input
-                label="Trade Licence Date"
-                type="date"
-                value={tradeLicenceDate}
-                error={fieldErrors.tradeLicenceDate}
-                onChange={(e) => {
-                  setTradeLicenceDate(e.target.value);
-                  clearFieldError("tradeLicenceDate");
-                }}
-              />
-              <Input
-                label="E-Channel Date"
-                type="date"
-                value={eChannelDate}
-                error={fieldErrors.eChannelDate}
-                onChange={(e) => {
-                  setEChannelDate(e.target.value);
-                  clearFieldError("eChannelDate");
-                }}
-              />
-              <Input
-                label="Establishment Card Date"
-                type="date"
-                value={establishmentCardDate}
-                error={fieldErrors.establishmentCardDate}
-                onChange={(e) => {
-                  setEstablishmentCardDate(e.target.value);
-                  clearFieldError("establishmentCardDate");
-                }}
-              />
-              <Input
-                label="Tenancy Date"
-                type="date"
-                value={tenancyDate}
-                error={fieldErrors.tenancyDate}
-                onChange={(e) => {
-                  setTenancyDate(e.target.value);
-                  clearFieldError("tenancyDate");
-                }}
               />
             </div>
           </div>
@@ -492,12 +424,12 @@ function CompanyFormModalContent({
             </div>
           )}
 
-          {/* Dynamic Additional Fields (on creation) */}
+          {/* Dynamic Additional Fields / Credentials (on creation) */}
           {!isEdit && canManageAdditional && (
             <div className="border-t border-slate-200 pt-4">
               <div className="mb-2 flex items-center justify-between">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Additional Information
+                  Additional Information (Credentials)
                 </h3>
                 <Button
                   type="button"
@@ -506,77 +438,136 @@ function CompanyFormModalContent({
                   onClick={() =>
                     setAdditionalFields((prev) => [
                       ...prev,
-                      { fieldName: "", fieldValue: "" },
+                      {
+                        title: "",
+                        username: "",
+                        password: "",
+                        showPassword: false,
+                      },
                     ])
                   }
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  <span>Add Custom Field</span>
+                  <span>Add Credential</span>
                 </Button>
               </div>
               {additionalFields.length === 0 ? (
                 <p className="text-xs text-slate-500">
-                  Add custom key-value details such as Challan Pass or Company
-                  Code.
+                  Store company portal credentials such as Challan Pass or
+                  Company Portal login details.
                 </p>
               ) : (
                 <div className="space-y-2">
                   {additionalFields.map((field, idx) => (
                     <div
                       key={idx}
-                      className="flex flex-col gap-2 rounded border border-slate-200 bg-slate-50 p-2.5 sm:flex-row sm:items-start"
+                      className="grid grid-cols-1 gap-2 rounded border border-slate-200 bg-slate-50 p-2.5 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-start"
                     >
-                      <div className="flex-1">
+                      <div>
                         <input
                           type="text"
-                          placeholder="Field Name (e.g. Company Code)"
-                          value={field.fieldName}
+                          placeholder="Title (e.g. Challan Pass) *"
+                          value={field.title}
                           onChange={(e) => {
                             const next = [...additionalFields];
                             next[idx] = {
                               ...next[idx],
-                              fieldName: e.target.value,
+                              title: e.target.value,
                             };
                             setAdditionalFields(next);
-                            clearFieldError(`additionalFields.${idx}.fieldName`);
+                            clearFieldError(`additionalFields.${idx}.title`);
                           }}
                           className={`w-full rounded border bg-white px-2.5 py-1.5 text-xs ${
-                            fieldErrors[`additionalFields.${idx}.fieldName`]
+                            fieldErrors[`additionalFields.${idx}.title`]
                               ? "border-rose-500"
                               : "border-slate-300"
                           }`}
                         />
-                        {fieldErrors[`additionalFields.${idx}.fieldName`] && (
+                        {fieldErrors[`additionalFields.${idx}.title`] && (
                           <p className="mt-1 text-[11px] text-rose-600">
-                            {fieldErrors[`additionalFields.${idx}.fieldName`]}
+                            {fieldErrors[`additionalFields.${idx}.title`]}
                           </p>
                         )}
                       </div>
-                      <div className="flex-1">
+                      <div>
                         <input
                           type="text"
-                          placeholder="Field Value"
-                          value={field.fieldValue}
+                          placeholder="Username *"
+                          value={field.username}
                           onChange={(e) => {
                             const next = [...additionalFields];
                             next[idx] = {
                               ...next[idx],
-                              fieldValue: e.target.value,
+                              username: e.target.value,
                             };
                             setAdditionalFields(next);
                             clearFieldError(
-                              `additionalFields.${idx}.fieldValue`
+                              `additionalFields.${idx}.username`
                             );
                           }}
                           className={`w-full rounded border bg-white px-2.5 py-1.5 text-xs ${
-                            fieldErrors[`additionalFields.${idx}.fieldValue`]
+                            fieldErrors[`additionalFields.${idx}.username`]
                               ? "border-rose-500"
                               : "border-slate-300"
                           }`}
                         />
-                        {fieldErrors[`additionalFields.${idx}.fieldValue`] && (
+                        {fieldErrors[`additionalFields.${idx}.username`] && (
                           <p className="mt-1 text-[11px] text-rose-600">
-                            {fieldErrors[`additionalFields.${idx}.fieldValue`]}
+                            {fieldErrors[`additionalFields.${idx}.username`]}
+                          </p>
+                        )}
+                      </div>
+                      <div>
+                        <div className="relative">
+                          <input
+                            type={field.showPassword ? "text" : "password"}
+                            placeholder="Password *"
+                            autoComplete="new-password"
+                            value={field.password}
+                            onChange={(e) => {
+                              const next = [...additionalFields];
+                              next[idx] = {
+                                ...next[idx],
+                                password: e.target.value,
+                              };
+                              setAdditionalFields(next);
+                              clearFieldError(
+                                `additionalFields.${idx}.password`
+                              );
+                            }}
+                            className={`w-full rounded border bg-white py-1.5 pr-8 pl-2.5 text-xs ${
+                              fieldErrors[`additionalFields.${idx}.password`]
+                                ? "border-rose-500"
+                                : "border-slate-300"
+                            }`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = [...additionalFields];
+                              next[idx] = {
+                                ...next[idx],
+                                showPassword: !next[idx].showPassword,
+                              };
+                              setAdditionalFields(next);
+                            }}
+                            className="absolute inset-y-0 right-1.5 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
+                            aria-label={
+                              field.showPassword
+                                ? "Hide password"
+                                : "Show password"
+                            }
+                          >
+                            {field.showPassword ? (
+                              <EyeOff className="h-3.5 w-3.5" />
+                            ) : (
+                              <Eye className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
+                        {fieldErrors[`additionalFields.${idx}.password`] && (
+                          <p className="mt-1 text-[11px] text-rose-600">
+                            {fieldErrors[`additionalFields.${idx}.password`]}
                           </p>
                         )}
                       </div>
@@ -587,7 +578,8 @@ function CompanyFormModalContent({
                             prev.filter((_, i) => i !== idx)
                           )
                         }
-                        className="rounded p-1.5 text-rose-600 hover:bg-rose-50 cursor-pointer self-end sm:self-auto"
+                        className="rounded p-1.5 text-rose-600 hover:bg-rose-50 cursor-pointer justify-self-end sm:justify-self-auto"
+                        aria-label="Remove credential"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>

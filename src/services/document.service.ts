@@ -64,6 +64,7 @@ export const documentService = {
   ): Promise<DocumentRecord> {
     const formData = new FormData();
     formData.append("file", params.file);
+    formData.append("replaceFile", "true");
     if (params.issueDate !== undefined) {
       formData.append("issueDate", params.issueDate);
     }
@@ -77,6 +78,17 @@ export const documentService = {
       {
         headers: { "Content-Type": "multipart/form-data" },
       }
+    );
+    return res.data.data;
+  },
+
+  async updateMetadata(
+    id: string,
+    params: { issueDate?: string | null; expiryDate?: string | null }
+  ): Promise<DocumentRecord> {
+    const res = await api.patch<ApiEnvelope<DocumentRecord>>(
+      `/documents/${id}`,
+      params
     );
     return res.data.data;
   },

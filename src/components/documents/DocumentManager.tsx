@@ -1,13 +1,16 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
+  Calendar,
   Download,
+  Edit,
   ExternalLink,
   Eye,
   FileText,
   Image as ImageIcon,
+  Loader2,
   RefreshCw,
   Trash2,
   Upload,
@@ -59,13 +62,18 @@ export const CATEGORY_LABELS: Record<DocumentCategory, string> = {
   E_CHANNEL: "E-Channel",
   ESTABLISHMENT_CARD: "Establishment Card",
   TENANCY: "Tenancy",
+  EMIRATES_ID_COPY: "Emirates ID Copy",
+  PASSPORT_COPY: "Passport Copy",
   LABOUR_CARD: "Labour Card",
   EMIRATES_ID: "Emirates ID",
   PASSPORT: "Passport",
   RESIDENCY: "Residency",
   PHOTO: "Photo",
+  CONTRACT: "Contract",
   OTHER: "Other Document",
 };
+
+const NO_DATE_CATEGORIES = new Set<DocumentCategory>(["PHOTO", "CONTRACT"]);
 
 interface DocumentUploadModalProps {
   open: boolean;
@@ -112,6 +120,7 @@ function DocumentUploadModalContent({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const submitLockRef = useRef(false);
 
   const clearFieldError = (key: string) => {
     setFieldErrors((prev) => {
@@ -142,9 +151,19 @@ function DocumentUploadModalContent({
     setFile(selected);
   };
 
+  const uploadableCategories = replacingDocument
+    ? categories
+    : categories.filter((cat) => cat !== "E_CHANNEL");
+
+  const supportsDates = !NO_DATE_CATEGORIES.has(category);
+  const isEditingExisting = Boolean(replacingDocument);
+  const isDatesOnlyCategory = category === "E_CHANNEL";
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!file) {
+    if (submitLockRef.current || submitting) return;
+
+    if (!isEditingExisting && !isDatesOnlyCategory && !file) {
       setFieldErrors((prev) => ({
         ...prev,
         file: "Please select a valid PDF, image, or Word document to upload.",
@@ -152,26 +171,46 @@ function DocumentUploadModalContent({
       return;
     }
 
+    // Scenario C: Editing an existing document with no new file and no date changes
+    if (replacingDocument && (!file || isDatesOnlyCategory)) {
+      const prevIssue = replacingDocument.issueDate ?? "";
+      const prevExpiry = replacingDocument.expiryDate ?? "";
+      if (!supportsDates || (issueDate === prevIssue && expiryDate === prevExpiry)) {
+        onClose();
+        return;
+      }
+    }
+
+    submitLockRef.current = true;
     setSubmitting(true);
     setFieldErrors({});
     setGeneralError(null);
     try {
-      const saved = replacingDocument
-        ? await documentService.replace(replacingDocument.id, {
-            file,
-            issueDate,
-            expiryDate,
-          })
-        : await documentService.upload({
-            file,
-            entityType,
-            companyId,
-            employeeId,
-            category,
-            issueDate: issueDate || undefined,
-            expiryDate: expiryDate || undefined,
-            replaceExisting: category !== "OTHER",
-          });
+      let saved: DocumentRecord;
+      if (replacingDocument && (!file || isDatesOnlyCategory)) {
+        // Scenario A: Update dates only without modifying or re-uploading the Cloudinary file
+        saved = await documentService.updateMetadata(replacingDocument.id, {
+          issueDate: issueDate || null,
+          expiryDate: expiryDate || null,
+        });
+      } else if (replacingDocument && file) {
+        // Scenario B: Replace file (and update or preserve dates)
+        saved = await documentService.replace(replacingDocument.id, {
+          file,
+          ...(supportsDates ? { issueDate, expiryDate } : {}),
+        });
+      } else {
+        saved = await documentService.upload({
+          file: file!,
+          entityType,
+          companyId,
+          employeeId,
+          category,
+          issueDate: supportsDates ? issueDate || undefined : undefined,
+          expiryDate: supportsDates ? expiryDate || undefined : undefined,
+          replaceExisting: category !== "OTHER",
+        });
+      }
       onUploaded(saved);
       onClose();
     } catch (err) {
@@ -187,6 +226,7 @@ function DocumentUploadModalContent({
         setGeneralError(unmapped[0] ?? parsed.message);
       }
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
@@ -197,16 +237,27 @@ function DocumentUploadModalContent({
       role="dialog"
       aria-modal="true"
     >
-      <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
+      <div
+        className="fixed inset-0"
+        onClick={() => {
+          if (!submitting) onClose();
+        }}
+        aria-hidden="true"
+      />
       <div className="relative z-10 w-full max-w-md rounded-md border border-slate-200 bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
           <h2 className="text-base font-semibold text-slate-900">
-            {replacingDocument ? "Replace Document" : "Upload Document"}
+            {replacingDocument
+              ? isDatesOnlyCategory
+                ? "Update Document Dates"
+                : "Update Document Dates / Replace File"
+              : "Upload Document"}
           </h2>
           <button
             type="button"
+            disabled={submitting}
             onClick={onClose}
-            className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+            className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer disabled:pointer-events-none disabled:opacity-50"
           >
             <X className="h-4 w-4" />
           </button>
@@ -230,11 +281,10 @@ function DocumentUploadModalContent({
                 setCategory(e.target.value as DocumentCategory);
                 clearFieldError("category");
               }}
-              className={`block w-full rounded-md border bg-white px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50 ${
-                fieldErrors.category ? "border-rose-500" : "border-slate-300"
-              }`}
+              className={`block w-full rounded-md border bg-white px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50 ${fieldErrors.category ? "border-rose-500" : "border-slate-300"
+                }`}
             >
-              {categories.map((cat) => (
+              {uploadableCategories.map((cat) => (
                 <option key={cat} value={cat}>
                   {CATEGORY_LABELS[cat]}
                 </option>
@@ -247,82 +297,112 @@ function DocumentUploadModalContent({
             )}
           </div>
 
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-700">
-              File (PNG, JPG, JPEG, PDF, DOC, DOCX) *
-            </label>
-            <input
-              type="file"
-              accept=".png,.jpg,.jpeg,.pdf,.doc,.docx"
-              onChange={handleFileChange}
-              className={`block w-full rounded-md border bg-white px-3 py-2 text-xs text-slate-700 file:mr-3 file:rounded file:border-0 file:bg-[#0f2440] file:px-3 file:py-1 file:text-xs file:font-medium file:text-white cursor-pointer ${
-                fieldErrors.file ? "border-rose-500" : "border-slate-300"
-              }`}
-            />
-            {fieldErrors.file && (
-              <p className="mt-1 text-xs text-rose-600">{fieldErrors.file}</p>
-            )}
-            {file && (
-              <p className="mt-1 text-xs text-slate-500">
-                Selected: {file.name} ({formatFileSize(file.size)})
+          {!isDatesOnlyCategory && replacingDocument && (
+            <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+              <span className="font-semibold text-slate-800">
+                Current File:
+              </span>{" "}
+              <span className="break-all">
+                {replacingDocument.originalFilename}
+              </span>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                Leave file empty to update dates only without replacing the
+                uploaded file.
               </p>
-            )}
-          </div>
+            </div>
+          )}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {!isDatesOnlyCategory && (
             <div>
               <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Issue Date
+                {replacingDocument
+                  ? "Replace File (Optional · PNG, JPG, JPEG, PDF, DOC, DOCX)"
+                  : "File (PNG, JPG, JPEG, PDF, DOC, DOCX) *"}
               </label>
               <input
-                type="date"
-                value={issueDate}
-                onChange={(e) => {
-                  setIssueDate(e.target.value);
-                  clearFieldError("issueDate");
-                }}
-                className={`block w-full rounded-md border bg-white px-3 py-2 text-sm text-slate-900 ${
-                  fieldErrors.issueDate ? "border-rose-500" : "border-slate-300"
-                }`}
+                type="file"
+                accept=".png,.jpg,.jpeg,.pdf,.doc,.docx"
+                onChange={handleFileChange}
+                className={`block w-full rounded-md border bg-white px-3 py-2 text-xs text-slate-700 file:mr-3 file:rounded file:border-0 file:bg-[#0f2440] file:px-3 file:py-1 file:text-xs file:font-medium file:text-white cursor-pointer ${fieldErrors.file ? "border-rose-500" : "border-slate-300"
+                  }`}
               />
-              {fieldErrors.issueDate && (
-                <p className="mt-1 text-xs text-rose-600">
-                  {fieldErrors.issueDate}
+              {fieldErrors.file && (
+                <p className="mt-1 text-xs text-rose-600">{fieldErrors.file}</p>
+              )}
+              {file && (
+                <p className="mt-1 text-xs text-slate-500">
+                  Selected: {file.name} ({formatFileSize(file.size)})
                 </p>
               )}
             </div>
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Expiry Date
-              </label>
-              <input
-                type="date"
-                value={expiryDate}
-                onChange={(e) => {
-                  setExpiryDate(e.target.value);
-                  clearFieldError("expiryDate");
-                }}
-                className={`block w-full rounded-md border bg-white px-3 py-2 text-sm text-slate-900 ${
-                  fieldErrors.expiryDate
+          )}
+
+          {supportsDates && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                  Issue Date
+                </label>
+                <input
+                  type="date"
+                  value={issueDate}
+                  onChange={(e) => {
+                    setIssueDate(e.target.value);
+                    clearFieldError("issueDate");
+                  }}
+                  className={`block w-full rounded-md border bg-white px-3 py-2 text-sm text-slate-900 ${fieldErrors.issueDate ? "border-rose-500" : "border-slate-300"
+                    }`}
+                />
+                {fieldErrors.issueDate && (
+                  <p className="mt-1 text-xs text-rose-600">
+                    {fieldErrors.issueDate}
+                  </p>
+                )}
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                  Expiry Date
+                </label>
+                <input
+                  type="date"
+                  value={expiryDate}
+                  onChange={(e) => {
+                    setExpiryDate(e.target.value);
+                    clearFieldError("expiryDate");
+                  }}
+                  className={`block w-full rounded-md border bg-white px-3 py-2 text-sm text-slate-900 ${fieldErrors.expiryDate
                     ? "border-rose-500"
                     : "border-slate-300"
-                }`}
-              />
-              {fieldErrors.expiryDate && (
-                <p className="mt-1 text-xs text-rose-600">
-                  {fieldErrors.expiryDate}
-                </p>
-              )}
+                    }`}
+                />
+                {fieldErrors.expiryDate && (
+                  <p className="mt-1 text-xs text-rose-600">
+                    {fieldErrors.expiryDate}
+                  </p>
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 sm:flex-row sm:justify-end">
             <Button variant="secondary" onClick={onClose} disabled={submitting}>
               Cancel
             </Button>
             <Button type="submit" variant="primary" disabled={submitting}>
-              <Upload className="h-4 w-4" />
-              <span>{submitting ? "Uploading..." : "Save Document"}</span>
+              {submitting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Upload className="h-4 w-4" />
+              )}
+              <span>
+                {submitting
+                  ? (replacingDocument && !file) || isDatesOnlyCategory
+                    ? "Saving..."
+                    : "Uploading..."
+                  : (replacingDocument && !file) || isDatesOnlyCategory
+                    ? "Save Dates"
+                    : "Save Document"}
+              </span>
             </Button>
           </div>
         </form>
@@ -581,6 +661,7 @@ interface DocumentActionsProps {
   doc: DocumentRecord;
   onPreview: (doc: DocumentRecord) => void;
   onReplace: (doc: DocumentRecord) => void;
+  onEditDates?: (doc: DocumentRecord) => void;
   onDeleted: (docId: string) => void;
   onError: (msg: string) => void;
 }
@@ -589,20 +670,24 @@ export function DocumentRowActions({
   doc,
   onPreview,
   onReplace,
+  onEditDates,
   onDeleted,
   onError,
 }: DocumentActionsProps) {
   const { can } = useAuth();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
 
   const canView = can("documents.view");
   const canDownload = can("documents.download");
   const canUpload = can("documents.upload");
   const canDelete = can("documents.delete");
+  const supportsDates = !NO_DATE_CATEGORIES.has(doc.category);
 
   const handleDownload = async () => {
+    if (downloading) return;
     setDownloading(true);
     try {
       await documentService.downloadFile(doc.id, doc.originalFilename);
@@ -614,13 +699,17 @@ export function DocumentRowActions({
   };
 
   const handleConfirmDelete = async () => {
+    if (deleting) return;
     setDeleting(true);
+    setDeleteError(null);
     try {
       await documentService.remove(doc.id);
       setConfirmDelete(false);
       onDeleted(doc.id);
     } catch (err) {
-      onError(parseApiError(err, "Unable to delete document.").message);
+      const msg = parseApiError(err, "Unable to delete document.").message;
+      setDeleteError(msg);
+      onError(msg);
     } finally {
       setDeleting(false);
     }
@@ -656,7 +745,18 @@ export function DocumentRowActions({
             <span>{downloading ? "Downloading..." : "Download"}</span>
           </Button>
         )}
-        {canUpload && (
+        {canUpload && supportsDates && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => (onEditDates ? onEditDates(doc) : onReplace(doc))}
+            title="Edit Issue & Expiry Dates"
+          >
+            <Edit className="h-3.5 w-3.5" />
+            <span>Edit</span>
+          </Button>
+        )}
+        {/* {canUpload && doc.category !== "E_CHANNEL" && (
           <Button
             variant="ghost"
             size="sm"
@@ -666,12 +766,15 @@ export function DocumentRowActions({
             <RefreshCw className="h-3.5 w-3.5" />
             <span>Replace</span>
           </Button>
-        )}
+        )} */}
         {canDelete && (
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => setConfirmDelete(true)}
+            onClick={() => {
+              setDeleteError(null);
+              setConfirmDelete(true);
+            }}
             className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
             title="Delete Document"
           >
@@ -684,16 +787,22 @@ export function DocumentRowActions({
         open={confirmDelete}
         title="Delete Document"
         description={`Are you sure you want to permanently delete "${doc.originalFilename}"?`}
-        confirmLabel={deleting ? "Deleting..." : "Delete Document"}
+        confirmLabel="Delete Document"
+        loadingLabel="Deleting..."
         confirmVariant="danger"
+        loading={deleting}
+        error={deleteError}
         onConfirm={() => void handleConfirmDelete()}
-        onCancel={() => setConfirmDelete(false)}
+        onCancel={() => {
+          if (!deleting) setConfirmDelete(false);
+        }}
       />
     </>
   );
 }
 
 export function DocumentMetaBadge({ doc }: { doc: DocumentRecord }) {
+  const showDates = !NO_DATE_CATEGORIES.has(doc.category);
   return (
     <div className="text-xs text-slate-600">
       <div className="font-medium text-slate-900 truncate max-w-[220px]">
@@ -702,7 +811,10 @@ export function DocumentMetaBadge({ doc }: { doc: DocumentRecord }) {
       <div className="text-[11px] text-slate-500">
         {formatFileSize(doc.fileSize)} &middot; Uploaded{" "}
         {formatDisplayDate(doc.created_date.slice(0, 10))}
-        {doc.expiryDate
+        {showDates && doc.issueDate
+          ? ` · Issued ${formatDisplayDate(doc.issueDate)}`
+          : ""}
+        {showDates && doc.expiryDate
           ? ` · Expires ${formatDisplayDate(doc.expiryDate)}`
           : ""}
       </div>

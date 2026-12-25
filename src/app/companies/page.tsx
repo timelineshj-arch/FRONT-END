@@ -52,7 +52,7 @@ export function ExpiryStatusBadge({
 }
 
 export default function CompaniesPage() {
-  const { can } = useAuth();
+  const { admin, isLoading: authLoading, can } = useAuth();
   const [companies, setCompanies] = useState<Company[]>([]);
   const [meta, setMeta] = useState<PaginationMeta>({
     page: 1,
@@ -73,6 +73,8 @@ export default function CompaniesPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
   const [deletingCompany, setDeletingCompany] = useState<Company | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
+  const [deletingError, setDeletingError] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const canCreate = can("companies.create");
@@ -114,6 +116,7 @@ export default function CompaniesPage() {
   }, [debouncedSearch, expiryDate, expiryStatus, issueDate, page, sortBy, sortOrder]);
 
   useEffect(() => {
+    if (authLoading || !admin) return;
     let active = true;
     void companyService
       .list({
@@ -150,21 +153,37 @@ export default function CompaniesPage() {
     return () => {
       active = false;
     };
-  }, [debouncedSearch, expiryDate, expiryStatus, issueDate, page, sortBy, sortOrder]);
+  }, [
+    admin,
+    authLoading,
+    debouncedSearch,
+    expiryDate,
+    expiryStatus,
+    issueDate,
+    page,
+    sortBy,
+    sortOrder,
+  ]);
 
   const handleConfirmDelete = async () => {
-    if (!deletingCompany) return;
+    if (!deletingCompany || deletingBusy) return;
+    setDeletingBusy(true);
+    setDeletingError(null);
     try {
       await companyService.remove(deletingCompany.id);
       setDeletingCompany(null);
       pushToast({ type: "success", title: "Company archived successfully" });
       await fetchCompanies();
     } catch (err) {
+      const msg = getApiErrorMessage(err);
+      setDeletingError(msg);
       pushToast({
         type: "error",
         title: "Delete failed",
-        description: getApiErrorMessage(err),
+        description: msg,
       });
+    } finally {
+      setDeletingBusy(false);
     }
   };
 
@@ -372,7 +391,10 @@ export default function CompaniesPage() {
                               size="sm"
                               title="Delete"
                               className="text-rose-700 hover:bg-rose-50"
-                              onClick={() => setDeletingCompany(c)}
+                              onClick={() => {
+                                setDeletingError(null);
+                                setDeletingCompany(c);
+                              }}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </Button>
@@ -419,9 +441,17 @@ export default function CompaniesPage() {
             : ""
         }
         confirmLabel="Archive Company"
+        loadingLabel="Deleting..."
         confirmVariant="danger"
+        loading={deletingBusy}
+        error={deletingError}
         onConfirm={() => void handleConfirmDelete()}
-        onCancel={() => setDeletingCompany(null)}
+        onCancel={() => {
+          if (!deletingBusy) {
+            setDeletingError(null);
+            setDeletingCompany(null);
+          }
+        }}
       />
 
       <ToastContainer

@@ -9,6 +9,7 @@ import { CheckCircleIcon } from "@/components/ui/Icons";
 interface CompletionActionProps {
   work: Work;
   canComplete?: boolean;
+  disabled?: boolean;
   onRequestComplete: (work: Work) => void;
   compact?: boolean;
 }
@@ -16,6 +17,7 @@ interface CompletionActionProps {
 export function CompletionAction({
   work,
   canComplete = true,
+  disabled = false,
   onRequestComplete,
   compact = false,
 }: CompletionActionProps) {
@@ -34,12 +36,13 @@ export function CompletionAction({
         <Button
           variant="primary"
           size="sm"
+          disabled={disabled}
           onClick={() => onRequestComplete(work)}
           aria-label={`Mark ${work.companyName} work as complete`}
           className="h-7 px-2.5 text-xs"
         >
           <CheckCircleIcon className="h-3.5 w-3.5" />
-          <span>Complete</span>
+          <span>{disabled ? "Processing..." : "Complete"}</span>
         </Button>
       )}
     </div>

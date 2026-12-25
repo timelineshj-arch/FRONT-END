@@ -1,19 +1,48 @@
 "use client";
 
-import React from "react";
+import React, { useMemo } from "react";
 import { DateViewMode, Work, WorkFilterState, WorkStatus } from "@/types/work";
-import { formatDisplayDate } from "@/lib/date-utils";
-import { ClipboardListIcon, PlusIcon } from "@/components/ui/Icons";
+import { formatDisplayDate, getTodayLocalDate } from "@/lib/date-utils";
+import {
+  CalendarIcon,
+  ClipboardListIcon,
+  PlusIcon,
+} from "@/components/ui/Icons";
 import { Button } from "@/components/ui/Button";
 import { Skeleton, TableSkeleton } from "@/components/ui/Skeleton";
 import { WorkTable } from "@/components/works/WorkTable";
 import { WorkCard } from "@/components/works/WorkCard";
 
+function getPreviousIsoDate(isoDate: string): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() - 1);
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
+function getDayHeading(
+  todoDate: string,
+  todayDate: string,
+  yesterdayDate: string
+): { primary: string; secondary?: string } {
+  const formatted = formatDisplayDate(todoDate);
+  if (todoDate === todayDate) {
+    return { primary: "Today", secondary: formatted };
+  }
+  if (todoDate === yesterdayDate) {
+    return { primary: "Yesterday", secondary: formatted };
+  }
+  return { primary: formatted };
+}
+
 interface WorkListProps {
   works: Work[];
   totalWorksCount: number;
   isLoaded: boolean;
+  isLoadingMore?: boolean;
+  hasMore?: boolean;
   viewMode: DateViewMode;
+  todayDate?: string;
   selectedDate: string;
   filters: WorkFilterState;
   hasActiveFilters: boolean;
@@ -22,6 +51,7 @@ interface WorkListProps {
   canUpdateStatus?: boolean;
   canEdit?: boolean;
   canDelete?: boolean;
+  updatingWorkId?: string | null;
   onRequestComplete: (work: Work) => void;
   onSelectNextStatus: (work: Work, nextStatus: WorkStatus) => void;
   onViewHistory?: (work: Work) => void;
@@ -29,6 +59,7 @@ interface WorkListProps {
   onDeleteWork?: (work: Work) => void;
   onOpenAddWork: () => void;
   onClearFilters: () => void;
+  onLoadMore?: () => void;
 }
 
 function getEmptyStateCopy(params: {
@@ -97,7 +128,10 @@ export function WorkList({
   works,
   totalWorksCount,
   isLoaded,
+  isLoadingMore = false,
+  hasMore = false,
   viewMode,
+  todayDate,
   selectedDate,
   filters,
   hasActiveFilters,
@@ -106,6 +140,7 @@ export function WorkList({
   canUpdateStatus = true,
   canEdit = false,
   canDelete = false,
+  updatingWorkId = null,
   onRequestComplete,
   onSelectNextStatus,
   onViewHistory,
@@ -113,7 +148,41 @@ export function WorkList({
   onDeleteWork,
   onOpenAddWork,
   onClearFilters,
+  onLoadMore,
 }: WorkListProps) {
+  const effectiveToday = todayDate || getTodayLocalDate();
+  const yesterdayDate = getPreviousIsoDate(effectiveToday);
+
+  const groupedByDay = useMemo(() => {
+    const groups = new Map<string, Work[]>();
+    for (const work of works) {
+      const list = groups.get(work.todoDate) ?? [];
+      list.push(work);
+      groups.set(work.todoDate, list);
+    }
+
+    return Array.from(groups.entries())
+      .sort(([dateA], [dateB]) => dateB.localeCompare(dateA))
+      .map(([date, dayWorks]) => {
+        const sortedWorks = [...dayWorks].sort((a, b) => {
+          if (a.completionStatus !== b.completionStatus) {
+            return a.completionStatus === "pending" ? -1 : 1;
+          }
+          return b.created_date.localeCompare(a.created_date);
+        });
+        const pendingCount = sortedWorks.filter(
+          (w) => w.completionStatus === "pending"
+        ).length;
+        const completedCount = sortedWorks.length - pendingCount;
+        return {
+          date,
+          heading: getDayHeading(date, effectiveToday, yesterdayDate),
+          works: sortedWorks,
+          pendingCount,
+          completedCount,
+        };
+      });
+  }, [works, effectiveToday, yesterdayDate]);
   if (!isLoaded) {
     return (
       <>
@@ -196,47 +265,115 @@ export function WorkList({
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-5">
       <div className="flex items-center justify-between px-0.5 text-xs text-slate-500">
         <span>
           Showing{" "}
           <strong className="font-semibold text-slate-700">
             {works.length}
           </strong>{" "}
+          {totalWorksCount > works.length ? `of ${totalWorksCount} ` : ""}
           {works.length === 1 ? "work" : "works"}
+        </span>
+        <span className="text-[11px] text-slate-400">
+          Incomplete tasks shown first per day
         </span>
       </div>
 
-      <WorkTable
-        works={works}
-        canComplete={canComplete}
-        canUpdateStatus={canUpdateStatus}
-        canEdit={canEdit}
-        canDelete={canDelete}
-        onRequestComplete={onRequestComplete}
-        onSelectNextStatus={onSelectNextStatus}
-        onViewHistory={onViewHistory}
-        onEditWork={onEditWork}
-        onDeleteWork={onDeleteWork}
-      />
+      {groupedByDay.map((group) => (
+        <section key={group.date} className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50/90 px-3.5 py-2">
+            <div className="flex items-center gap-2">
+              <CalendarIcon className="h-3.5 w-3.5 text-[#0f2440]" />
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-[#0f2440] sm:text-sm sm:normal-case sm:tracking-normal">
+                {group.heading.primary}
+              </h3>
+              {group.heading.secondary && (
+                <span className="text-xs text-slate-500">
+                  &middot; {group.heading.secondary}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 text-[11px]">
+              <span className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 font-medium text-amber-800">
+                {group.pendingCount} Pending
+              </span>
+              <span className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700">
+                {group.completedCount} Complete
+              </span>
+            </div>
+          </div>
 
-      <div className="grid grid-cols-1 gap-3 md:hidden">
-        {works.map((work) => (
-          <WorkCard
-            key={work.id}
-            work={work}
+          <WorkTable
+            works={group.works}
             canComplete={canComplete}
             canUpdateStatus={canUpdateStatus}
             canEdit={canEdit}
             canDelete={canDelete}
+            updatingWorkId={updatingWorkId}
             onRequestComplete={onRequestComplete}
             onSelectNextStatus={onSelectNextStatus}
             onViewHistory={onViewHistory}
             onEditWork={onEditWork}
             onDeleteWork={onDeleteWork}
           />
-        ))}
-      </div>
+
+          <div className="grid grid-cols-1 gap-3 md:hidden">
+            {group.works.map((work) => (
+              <WorkCard
+                key={work.id}
+                work={work}
+                canComplete={canComplete}
+                canUpdateStatus={canUpdateStatus}
+                canEdit={canEdit}
+                canDelete={canDelete}
+                updatingWorkId={updatingWorkId}
+                onRequestComplete={onRequestComplete}
+                onSelectNextStatus={onSelectNextStatus}
+                onViewHistory={onViewHistory}
+                onEditWork={onEditWork}
+                onDeleteWork={onDeleteWork}
+              />
+            ))}
+          </div>
+        </section>
+      ))}
+
+      {isLoadingMore && (
+        <div
+          className="space-y-3"
+          aria-busy="true"
+          aria-label="Loading older works"
+        >
+          <div className="hidden overflow-hidden rounded-md border border-slate-200 bg-white shadow-xs md:block">
+            <TableSkeleton
+              rows={2}
+              compactHeader
+              columns={[
+                { header: "Company Name", widthClass: "w-36" },
+                { header: "Work Description", widthClass: "w-64" },
+                { header: "To-do Date", widthClass: "w-24" },
+                { header: "Completion", pill: true, widthClass: "w-20" },
+                { header: "Status", pill: true, widthClass: "w-28" },
+                { header: "Actions", align: "right", actionsCount: 3 },
+              ]}
+            />
+          </div>
+          <div className="rounded-md border border-slate-200 bg-white p-4 shadow-xs space-y-2.5 md:hidden">
+            <Skeleton className="h-4 w-40" />
+            <Skeleton className="h-4 w-full" />
+            <Skeleton className="h-6 w-24" />
+          </div>
+        </div>
+      )}
+
+      {hasMore && !isLoadingMore && onLoadMore && (
+        <div className="flex justify-center pt-1">
+          <Button variant="secondary" size="sm" onClick={onLoadMore}>
+            Load Previous Dates
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

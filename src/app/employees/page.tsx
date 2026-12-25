@@ -26,7 +26,7 @@ import { ExpiryStatusBadge } from "@/app/companies/page";
 import { ToastMessage } from "@/types/work";
 
 export default function EmployeesPage() {
-  const { can } = useAuth();
+  const { admin, isLoading: authLoading, can } = useAuth();
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [companies, setCompanies] = useState<CompanyOption[]>([]);
   const [meta, setMeta] = useState<PaginationMeta>({
@@ -50,6 +50,8 @@ export default function EmployeesPage() {
   const [deletingEmployee, setDeletingEmployee] = useState<Employee | null>(
     null
   );
+  const [deletingBusy, setDeletingBusy] = useState(false);
+  const [deletingError, setDeletingError] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const canEdit = can("employees.edit");
@@ -64,11 +66,12 @@ export default function EmployeesPage() {
   };
 
   useEffect(() => {
+    if (authLoading || !admin) return;
     void companyService
       .getDropdown()
       .then(setCompanies)
       .catch(() => undefined);
-  }, []);
+  }, [admin, authLoading]);
 
   const fetchEmployees = useCallback(async () => {
     setLoading(true);
@@ -95,6 +98,7 @@ export default function EmployeesPage() {
   }, [companyId, debouncedSearch, documentCategory, expiryStatus, page]);
 
   useEffect(() => {
+    if (authLoading || !admin) return;
     let active = true;
     void employeeService
       .list({
@@ -129,7 +133,7 @@ export default function EmployeesPage() {
     return () => {
       active = false;
     };
-  }, [companyId, debouncedSearch, documentCategory, expiryStatus, page]);
+  }, [admin, authLoading, companyId, debouncedSearch, documentCategory, expiryStatus, page]);
 
   return (
     <AppShell
@@ -189,11 +193,12 @@ export default function EmployeesPage() {
             className="h-9.5 rounded-md border border-slate-300 bg-white px-3 text-sm"
           >
             <option value="">All Document Categories</option>
-            <option value="LABOUR_CARD">Labour Card</option>
             <option value="EMIRATES_ID">Emirates ID</option>
             <option value="PASSPORT">Passport</option>
+            <option value="LABOUR_CARD">Labour Card</option>
             <option value="RESIDENCY">Residency</option>
             <option value="PHOTO">Photo</option>
+            <option value="CONTRACT">Contract</option>
           </select>
         </div>
 
@@ -264,15 +269,21 @@ export default function EmployeesPage() {
                         <div>{emp.phone || "—"}</div>
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap text-slate-700">
-                        {emp.expiryDate
-                          ? formatDisplayDate(emp.expiryDate)
-                          : "—"}
+                        {(() => {
+                          const displayDate =
+                            emp.emiratesIdExpiryDate ??
+                            emp.labourCardDate ??
+                            emp.expiryDate;
+                          return displayDate
+                            ? formatDisplayDate(displayDate)
+                            : "—";
+                        })()}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         <div className="flex items-center gap-2">
                           <ExpiryStatusBadge indicator={emp.expiryIndicator} />
                           <span className="text-xs text-slate-500">
-                            {emp.documentCount ?? 0}/5 docs
+                            {emp.documentCount ?? 0}/6 docs
                           </span>
                         </div>
                       </td>
@@ -297,7 +308,10 @@ export default function EmployeesPage() {
                               variant="ghost"
                               size="sm"
                               className="text-rose-700 hover:bg-rose-50"
-                              onClick={() => setDeletingEmployee(emp)}
+                              onClick={() => {
+                                setDeletingError(null);
+                                setDeletingEmployee(emp);
+                              }}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </Button>
@@ -333,9 +347,14 @@ export default function EmployeesPage() {
         title="Archive Employee"
         description={`Are you sure you want to archive "${deletingEmployee?.name}"?`}
         confirmLabel="Archive Employee"
+        loadingLabel="Deleting..."
         confirmVariant="danger"
+        loading={deletingBusy}
+        error={deletingError}
         onConfirm={() => {
-          if (!deletingEmployee) return;
+          if (!deletingEmployee || deletingBusy) return;
+          setDeletingBusy(true);
+          setDeletingError(null);
           void employeeService
             .remove(deletingEmployee.id)
             .then(() => {
@@ -343,15 +362,23 @@ export default function EmployeesPage() {
               pushToast({ type: "success", title: "Employee archived" });
               return fetchEmployees();
             })
-            .catch((err) =>
+            .catch((err) => {
+              const msg = getApiErrorMessage(err);
+              setDeletingError(msg);
               pushToast({
                 type: "error",
                 title: "Delete failed",
-                description: getApiErrorMessage(err),
-              })
-            );
+                description: msg,
+              });
+            })
+            .finally(() => setDeletingBusy(false));
         }}
-        onCancel={() => setDeletingEmployee(null)}
+        onCancel={() => {
+          if (!deletingBusy) {
+            setDeletingError(null);
+            setDeletingEmployee(null);
+          }
+        }}
       />
 
       <ToastContainer

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Employee } from "@/types/system";
 import {
@@ -24,8 +24,6 @@ const KNOWN_EMPLOYEE_FIELDS = [
   "name",
   "email",
   "phone",
-  "issueDate",
-  "expiryDate",
   "labourCardNumber",
   "emiratesIdNumber",
 ] as const;
@@ -61,10 +59,6 @@ function EmployeeFormModalContent({
   const [name, setName] = useState(editingEmployee?.name ?? "");
   const [email, setEmail] = useState(editingEmployee?.email ?? "");
   const [phone, setPhone] = useState(editingEmployee?.phone ?? "");
-  const [issueDate, setIssueDate] = useState(editingEmployee?.issueDate ?? "");
-  const [expiryDate, setExpiryDate] = useState(
-    editingEmployee?.expiryDate ?? ""
-  );
   const [labourCardNumber, setLabourCardNumber] = useState(
     editingEmployee?.labourCardNumber ?? ""
   );
@@ -74,6 +68,7 @@ function EmployeeFormModalContent({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const submitLockRef = useRef(false);
 
   const clearFieldError = (key: string) => {
     setFieldErrors((prev) => {
@@ -86,6 +81,7 @@ function EmployeeFormModalContent({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current || submitting) return;
     const localErrors: Record<string, string> = {};
     if (!name.trim()) {
       localErrors.name = "Employee name is required.";
@@ -99,6 +95,7 @@ function EmployeeFormModalContent({
       return;
     }
 
+    submitLockRef.current = true;
     setSubmitting(true);
     setFieldErrors({});
     setGeneralError(null);
@@ -107,8 +104,6 @@ function EmployeeFormModalContent({
         name: name.trim(),
         email: email.trim(),
         phone: phone.trim(),
-        issueDate: issueDate || null,
-        expiryDate: expiryDate || null,
         labourCardNumber: labourCardNumber.trim(),
         emiratesIdNumber: emiratesIdNumber.trim(),
       };
@@ -134,6 +129,7 @@ function EmployeeFormModalContent({
         }
       }
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
@@ -144,7 +140,13 @@ function EmployeeFormModalContent({
       role="dialog"
       aria-modal="true"
     >
-      <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
+      <div
+        className="fixed inset-0"
+        onClick={() => {
+          if (!submitting) onClose();
+        }}
+        aria-hidden="true"
+      />
       <div className="relative z-10 flex max-h-[90vh] w-full max-w-lg flex-col rounded-md border border-slate-200 bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
           <h2 className="text-base font-semibold text-slate-900">
@@ -152,8 +154,9 @@ function EmployeeFormModalContent({
           </h2>
           <button
             type="button"
+            disabled={submitting}
             onClick={onClose}
-            className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+            className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer disabled:pointer-events-none disabled:opacity-50"
           >
             <X className="h-4 w-4" />
           </button>
@@ -196,26 +199,6 @@ function EmployeeFormModalContent({
               onChange={(e) => {
                 setPhone(e.target.value);
                 clearFieldError("phone");
-              }}
-            />
-            <Input
-              label="Issue Date"
-              type="date"
-              value={issueDate}
-              error={fieldErrors.issueDate}
-              onChange={(e) => {
-                setIssueDate(e.target.value);
-                clearFieldError("issueDate");
-              }}
-            />
-            <Input
-              label="Expiry Date"
-              type="date"
-              value={expiryDate}
-              error={fieldErrors.expiryDate}
-              onChange={(e) => {
-                setExpiryDate(e.target.value);
-                clearFieldError("expiryDate");
               }}
             />
             <Input

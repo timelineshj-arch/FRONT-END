@@ -29,23 +29,26 @@ import {
 import { ToastMessage } from "@/types/work";
 
 const EMPLOYEE_DOC_CATEGORIES: DocumentCategory[] = [
-  "LABOUR_CARD",
   "EMIRATES_ID",
   "PASSPORT",
+  "LABOUR_CARD",
   "RESIDENCY",
   "PHOTO",
+  "CONTRACT",
 ];
 
 export default function EmployeeDetailsPage() {
   const params = useParams<{ id: string }>();
   const employeeId = params.id;
   const router = useRouter();
-  const { can } = useAuth();
+  const { admin, isLoading: authLoading, can } = useAuth();
 
   const [details, setDetails] = useState<EmployeeDetailsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletingBusy, setDeletingBusy] = useState(false);
+  const [deletingError, setDeletingError] = useState<string | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [defaultCat, setDefaultCat] =
     useState<DocumentCategory>("LABOUR_CARD");
@@ -65,23 +68,31 @@ export default function EmployeeDetailsPage() {
     }, 4000);
   };
 
-  const loadDetails = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await employeeService.getById(employeeId);
-      setDetails(res);
-    } catch (err) {
-      pushToast({
-        type: "error",
-        title: "Failed to load employee details",
-        description: getApiErrorMessage(err),
-      });
-    } finally {
-      setLoading(false);
-    }
-  }, [employeeId]);
+  const loadDetails = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!options?.silent) {
+        setLoading(true);
+      }
+      try {
+        const res = await employeeService.getById(employeeId);
+        setDetails(res);
+      } catch (err) {
+        pushToast({
+          type: "error",
+          title: "Failed to load employee details",
+          description: getApiErrorMessage(err),
+        });
+      } finally {
+        if (!options?.silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [employeeId]
+  );
 
   useEffect(() => {
+    if (authLoading || !admin) return;
     let active = true;
     void employeeService
       .getById(employeeId)
@@ -107,19 +118,25 @@ export default function EmployeeDetailsPage() {
     return () => {
       active = false;
     };
-  }, [employeeId]);
+  }, [admin, authLoading, employeeId]);
 
   const handleDelete = async () => {
-    if (!details) return;
+    if (!details || deletingBusy) return;
+    setDeletingBusy(true);
+    setDeletingError(null);
     try {
       await employeeService.remove(employeeId);
       router.replace(`/companies/${details.company.id}`);
     } catch (err) {
+      const msg = getApiErrorMessage(err);
+      setDeletingError(msg);
       pushToast({
         type: "error",
         title: "Delete failed",
-        description: getApiErrorMessage(err),
+        description: msg,
       });
+    } finally {
+      setDeletingBusy(false);
     }
   };
 
@@ -191,7 +208,7 @@ export default function EmployeeDetailsPage() {
               <Skeleton className="h-8 w-32 rounded-md" />
             </div>
             <div className="divide-y divide-slate-200">
-              {Array.from({ length: 5 }).map((_, i) => (
+              {Array.from({ length: 6 }).map((_, i) => (
                 <div
                   key={i}
                   className="flex flex-col gap-3 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between"
@@ -261,22 +278,37 @@ export default function EmployeeDetailsPage() {
               </div>
               <div>
                 <p className="text-[11px] font-semibold uppercase text-slate-500">
-                  Issue Date
+                  Emirates ID Expiry Date
                 </p>
                 <p className="mt-1 text-sm text-slate-900">
-                  {details.employee.issueDate
-                    ? formatDisplayDate(details.employee.issueDate)
-                    : "—"}
+                  {(() => {
+                    const eidDoc = details.documents.find(
+                      (d) => d.category === "EMIRATES_ID"
+                    );
+                    const date =
+                      eidDoc?.expiryDate ??
+                      details.employee.emiratesIdExpiryDate ??
+                      null;
+                    return date ? formatDisplayDate(date) : "—";
+                  })()}
                 </p>
               </div>
               <div>
                 <p className="text-[11px] font-semibold uppercase text-slate-500">
-                  Expiry Date
+                  Labour Card Date
                 </p>
                 <p className="mt-1 text-sm text-slate-900">
-                  {details.employee.expiryDate
-                    ? formatDisplayDate(details.employee.expiryDate)
-                    : "—"}
+                  {(() => {
+                    const lcDoc = details.documents.find(
+                      (d) => d.category === "LABOUR_CARD"
+                    );
+                    const date =
+                      lcDoc?.expiryDate ??
+                      lcDoc?.issueDate ??
+                      details.employee.labourCardDate ??
+                      null;
+                    return date ? formatDisplayDate(date) : "—";
+                  })()}
                 </p>
               </div>
               <div>
@@ -355,7 +387,7 @@ export default function EmployeeDetailsPage() {
                             type: "success",
                             title: "Document deleted",
                           });
-                          void loadDetails();
+                          void loadDetails({ silent: true });
                         }}
                         onError={(msg) =>
                           pushToast({ type: "error", title: msg })
@@ -417,7 +449,7 @@ export default function EmployeeDetailsPage() {
           onClose={() => setEditOpen(false)}
           onSaved={() => {
             pushToast({ type: "success", title: "Employee updated" });
-            void loadDetails();
+            void loadDetails({ silent: true });
           }}
         />
       )}
@@ -448,7 +480,7 @@ export default function EmployeeDetailsPage() {
             };
           });
           pushToast({ type: "success", title: "Document saved" });
-          void loadDetails();
+          void loadDetails({ silent: true });
         }}
       />
 
@@ -462,9 +494,17 @@ export default function EmployeeDetailsPage() {
         title="Archive Employee"
         description={`Are you sure you want to archive "${details?.employee.name}"?`}
         confirmLabel="Archive Employee"
+        loadingLabel="Deleting..."
         confirmVariant="danger"
+        loading={deletingBusy}
+        error={deletingError}
         onConfirm={() => void handleDelete()}
-        onCancel={() => setDeleteOpen(false)}
+        onCancel={() => {
+          if (!deletingBusy) {
+            setDeletingError(null);
+            setDeleteOpen(false);
+          }
+        }}
       />
 
       <ToastContainer

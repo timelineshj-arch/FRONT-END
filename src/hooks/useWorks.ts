@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CreateWorkInput,
   DateViewMode,
@@ -14,6 +14,43 @@ import { companyService } from "@/services/company.service";
 import { getApiErrorMessage } from "@/services/api";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 
+const PAGE_SIZE = 20;
+
+function sortWorksDeterministic(list: Work[]): Work[] {
+  return [...list].sort((a, b) => {
+    if (a.todoDate !== b.todoDate) {
+      return a.todoDate > b.todoDate ? -1 : 1;
+    }
+    if (a.completionStatus !== b.completionStatus) {
+      return a.completionStatus === "pending" ? -1 : 1;
+    }
+    const aCreated = a.created_date ?? "";
+    const bCreated = b.created_date ?? "";
+    if (aCreated !== bCreated) {
+      return aCreated > bCreated ? -1 : 1;
+    }
+    return a.id > b.id ? -1 : 1;
+  });
+}
+
+function mergeUniqueWorks(existing: Work[], incoming: Work[]): Work[] {
+  const seen = new Set<string>();
+  const merged: Work[] = [];
+  for (const item of existing) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      merged.push(item);
+    }
+  }
+  for (const item of incoming) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      merged.push(item);
+    }
+  }
+  return merged;
+}
+
 export function useWorks(params: {
   viewMode: DateViewMode;
   selectedDate: string;
@@ -25,13 +62,15 @@ export function useWorks(params: {
   const [companies, setCompanies] = useState<CompanyOption[]>([]);
   const [meta, setMeta] = useState<PaginationMeta>({
     page: 1,
-    limit: 50,
+    limit: PAGE_SIZE,
     total: 0,
     totalPages: 1,
   });
   const [isLoaded, setIsLoaded] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const requestSeqRef = useRef(0);
   const debouncedSearch = useDebouncedValue(params.filters.search, 300);
   const activeSelectedDate =
     params.viewMode === "date" ? params.selectedDate : "";
@@ -45,8 +84,10 @@ export function useWorks(params: {
     }
   }, []);
 
-  const fetchWorks = useCallback(async () => {
+  const fetchWorksWindow = useCallback(async () => {
     if (!params.enabled) return;
+    const seq = ++requestSeqRef.current;
+    const loadedCount = Math.max(PAGE_SIZE, params.page * PAGE_SIZE);
     setError(null);
     try {
       const res = await workService.list({
@@ -57,15 +98,26 @@ export function useWorks(params: {
         dateFilter: params.filters.dateFilter || undefined,
         completionStatus: params.filters.completionStatus || undefined,
         status: params.filters.status || undefined,
-        page: params.page,
-        limit: 50,
+        page: 1,
+        limit: loadedCount,
       });
+      if (seq !== requestSeqRef.current) return;
       setWorks(res.items);
-      setMeta(res.meta);
+      setMeta({
+        page: params.page,
+        limit: PAGE_SIZE,
+        total: res.meta.total,
+        totalPages: Math.max(1, Math.ceil(res.meta.total / PAGE_SIZE)),
+      });
     } catch (err) {
-      setError(getApiErrorMessage(err, "Unable to load works from server."));
+      if (seq === requestSeqRef.current) {
+        setError(getApiErrorMessage(err, "Unable to load works from server."));
+      }
     } finally {
-      setIsLoaded(true);
+      if (seq === requestSeqRef.current) {
+        setIsLoaded(true);
+        setIsLoadingMore(false);
+      }
     }
   }, [
     activeSelectedDate,
@@ -96,6 +148,8 @@ export function useWorks(params: {
   useEffect(() => {
     if (!params.enabled) return;
     let active = true;
+    const seq = ++requestSeqRef.current;
+
     void workService
       .list({
         viewMode: params.viewMode,
@@ -106,21 +160,26 @@ export function useWorks(params: {
         completionStatus: params.filters.completionStatus || undefined,
         status: params.filters.status || undefined,
         page: params.page,
-        limit: 50,
+        limit: PAGE_SIZE,
       })
       .then((res) => {
-        if (!active) return;
-        setWorks(res.items);
+        if (!active || seq !== requestSeqRef.current) return;
+        setWorks((prev) =>
+          params.page === 1 ? res.items : mergeUniqueWorks(prev, res.items)
+        );
         setMeta(res.meta);
         setError(null);
       })
       .catch((err) => {
-        if (active) {
+        if (active && seq === requestSeqRef.current) {
           setError(getApiErrorMessage(err, "Unable to load works from server."));
         }
       })
       .finally(() => {
-        if (active) setIsLoaded(true);
+        if (active && seq === requestSeqRef.current) {
+          setIsLoaded(true);
+          setIsLoadingMore(false);
+        }
       });
     return () => {
       active = false;
@@ -140,54 +199,75 @@ export function useWorks(params: {
   const addWork = useCallback(
     async (input: CreateWorkInput): Promise<Work> => {
       const created = await workService.create(input);
-      await fetchWorks();
+      await fetchWorksWindow();
       return created;
     },
-    [fetchWorks]
+    [fetchWorksWindow]
   );
 
   const updateWork = useCallback(
     async (workId: string, input: CreateWorkInput): Promise<Work> => {
       const updated = await workService.update(workId, input);
-      await fetchWorks();
+      setWorks((prev) =>
+        sortWorksDeterministic(
+          prev.map((item) => (item.id === workId ? updated : item))
+        )
+      );
       return updated;
     },
-    [fetchWorks]
+    []
   );
 
   const completeWork = useCallback(
     async (workId: string): Promise<Work> => {
       const completed = await workService.complete(workId);
-      await fetchWorks();
+      setWorks((prev) => {
+        const filtered =
+          params.filters.completionStatus &&
+          params.filters.completionStatus !== completed.completionStatus
+            ? prev.filter((item) => item.id !== workId)
+            : prev.map((item) => (item.id === workId ? completed : item));
+        return sortWorksDeterministic(filtered);
+      });
       return completed;
     },
-    [fetchWorks]
+    [params.filters.completionStatus]
   );
 
   const updateWorkStatus = useCallback(
     async (workId: string, status: WorkStatus): Promise<Work> => {
       const updated = await workService.updateStatus(workId, status);
-      await fetchWorks();
+      setWorks((prev) => {
+        const filtered =
+          params.filters.status && params.filters.status !== updated.status
+            ? prev.filter((item) => item.id !== workId)
+            : prev.map((item) => (item.id === workId ? updated : item));
+        return sortWorksDeterministic(filtered);
+      });
       return updated;
     },
-    [fetchWorks]
+    [params.filters.status]
   );
 
-  const deleteWork = useCallback(
-    async (workId: string): Promise<void> => {
-      await workService.remove(workId);
-      await fetchWorks();
-    },
-    [fetchWorks]
-  );
+  const deleteWork = useCallback(async (workId: string): Promise<void> => {
+    await workService.remove(workId);
+    setWorks((prev) => prev.filter((item) => item.id !== workId));
+    setMeta((prev) => ({
+      ...prev,
+      total: Math.max(0, prev.total - 1),
+    }));
+  }, []);
 
   return {
     works,
     companies,
     meta,
     isLoaded,
+    isLoadingMore,
+    setIsLoadingMore,
+    hasMore: params.page < meta.totalPages,
     error,
-    reloadWorks: fetchWorks,
+    reloadWorks: fetchWorksWindow,
     reloadCompanies: loadCompanies,
     addWork,
     updateWork,
