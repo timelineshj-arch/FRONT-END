@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   Bell,
   Calendar,
+  Download,
   Edit2,
   Eye,
   EyeOff,
@@ -22,6 +23,7 @@ import {
   CompanyDetailsResponse,
   companyService,
 } from "@/services/company.service";
+import { documentService } from "@/services/document.service";
 import { employeeService } from "@/services/employee.service";
 import { getApiErrorMessage, parseApiError, pickUnmappedErrors } from "@/services/api";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
@@ -69,8 +71,6 @@ const COMPANY_UPLOADABLE_DOC_CATEGORIES: DocumentCategory[] = [
   "TRADE_LICENCE",
   "ESTABLISHMENT_CARD",
   "TENANCY",
-  "EMIRATES_ID_COPY",
-  "PASSPORT_COPY",
   "OTHER",
 ];
 
@@ -78,6 +78,15 @@ const COMPANY_OWNED_DOC_CATEGORIES: DocumentCategory[] = [
   "EMIRATES_ID_COPY",
   "PASSPORT_COPY",
 ];
+
+const ALLOWED_OWNER_DOC_EXTENSIONS = new Set([
+  "png",
+  "jpg",
+  "jpeg",
+  "pdf",
+  "doc",
+  "docx",
+]);
 
 export default function CompanyDetailsPage() {
   const params = useParams<{ id: string }>();
@@ -101,6 +110,13 @@ export default function CompanyDetailsPage() {
   const [ownerPhone, setOwnerPhone] = useState("");
   const [ownerEmail, setOwnerEmail] = useState("");
   const [ownerEmiratesId, setOwnerEmiratesId] = useState("");
+  const [ownerEmiratesIdFile, setOwnerEmiratesIdFile] = useState<File | null>(
+    null
+  );
+  const [ownerPassportFile, setOwnerPassportFile] = useState<File | null>(null);
+  const [downloadingOwnerDocId, setDownloadingOwnerDocId] = useState<
+    string | null
+  >(null);
 
   // Additional fields / credentials modal
   const [fieldModalOpen, setFieldModalOpen] = useState(false);
@@ -119,6 +135,7 @@ export default function CompanyDetailsPage() {
 
   // Documents
   const [docUploadOpen, setDocUploadOpen] = useState(false);
+  const [docUploadOwnerId, setDocUploadOwnerId] = useState<string | null>(null);
   const [docDefaultCategory, setDocDefaultCategory] =
     useState<DocumentCategory>("TRADE_LICENCE");
   const [replacingDoc, setReplacingDoc] = useState<DocumentRecord | null>(null);
@@ -310,6 +327,15 @@ export default function CompanyDetailsPage() {
     empPage,
   ]);
 
+  const validateOwnerFile = (file: File | null): string | null => {
+    if (!file) return null;
+    const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+    if (!ALLOWED_OWNER_DOC_EXTENSIONS.has(ext)) {
+      return `Unsupported file ".${ext}". Please upload a valid PNG, JPG, JPEG, PDF, DOC, or DOCX file.`;
+    }
+    return null;
+  };
+
   const handleSaveOwner = async (e: React.FormEvent) => {
     e.preventDefault();
     if (ownerLockRef.current || savingOwner) return;
@@ -323,6 +349,14 @@ export default function CompanyDetailsPage() {
     ) {
       localErrors.email = "Please enter a valid email address.";
     }
+    const eidFileErr = validateOwnerFile(ownerEmiratesIdFile);
+    if (eidFileErr) {
+      localErrors.emiratesIdCopy = eidFileErr;
+    }
+    const passportFileErr = validateOwnerFile(ownerPassportFile);
+    if (passportFileErr) {
+      localErrors.passportCopy = passportFileErr;
+    }
     if (Object.keys(localErrors).length > 0) {
       setOwnerFieldErrors(localErrors);
       setOwnerGeneralError(null);
@@ -333,9 +367,10 @@ export default function CompanyDetailsPage() {
     setSavingOwner(true);
     setOwnerFieldErrors({});
     setOwnerGeneralError(null);
+    let savedOwnerRecord: CompanyOwner | null = editingOwner;
     try {
       if (editingOwner) {
-        const updatedOwner = await companyService.updateOwner(
+        savedOwnerRecord = await companyService.updateOwner(
           companyId,
           editingOwner.id,
           {
@@ -345,32 +380,92 @@ export default function CompanyDetailsPage() {
             emiratesId: ownerEmiratesId,
           }
         );
-        setDetails((prev) =>
-          prev
-            ? {
-              ...prev,
-              owners: prev.owners.map((o) =>
-                o.id === updatedOwner.id ? updatedOwner : o
-              ),
-            }
-            : prev
-        );
       } else {
-        const createdOwner = await companyService.addOwner(companyId, {
+        savedOwnerRecord = await companyService.addOwner(companyId, {
           name: ownerName,
           phone: ownerPhone,
           email: ownerEmail,
           emiratesId: ownerEmiratesId,
         });
-        setDetails((prev) =>
-          prev
-            ? {
-              ...prev,
-              owners: [...prev.owners, createdOwner],
-            }
-            : prev
-        );
       }
+
+      let latestOwner: CompanyOwner = {
+        ...savedOwnerRecord,
+        emiratesIdCopy:
+          savedOwnerRecord.emiratesIdCopy ??
+          editingOwner?.emiratesIdCopy ??
+          null,
+        passportCopy:
+          savedOwnerRecord.passportCopy ?? editingOwner?.passportCopy ?? null,
+      };
+
+      const upsertOwnerInState = (nextOwner: CompanyOwner) => {
+        setDetails((prev) => {
+          if (!prev) return prev;
+          const exists = prev.owners.some((o) => o.id === nextOwner.id);
+          return {
+            ...prev,
+            owners: exists
+              ? prev.owners.map((o) => (o.id === nextOwner.id ? nextOwner : o))
+              : [...prev.owners, nextOwner],
+          };
+        });
+      };
+
+      upsertOwnerInState(latestOwner);
+
+      if (canUploadDocs && ownerEmiratesIdFile) {
+        try {
+          const uploadedEid = await documentService.upload({
+            file: ownerEmiratesIdFile,
+            entityType: "COMPANY_OWNER",
+            companyOwnerId: latestOwner.id,
+            category: "EMIRATES_ID_COPY",
+            replaceExisting: true,
+          });
+          latestOwner = { ...latestOwner, emiratesIdCopy: uploadedEid };
+          upsertOwnerInState(latestOwner);
+          setOwnerEmiratesIdFile(null);
+        } catch (uploadErr) {
+          setEditingOwner(latestOwner);
+          const msg = parseApiError(
+            uploadErr,
+            "Failed to upload Emirates ID Copy."
+          ).message;
+          setOwnerFieldErrors((p) => ({ ...p, emiratesIdCopy: msg }));
+          setOwnerGeneralError(
+            "Owner details saved, but Emirates ID Copy upload failed. Please try again."
+          );
+          return;
+        }
+      }
+
+      if (canUploadDocs && ownerPassportFile) {
+        try {
+          const uploadedPassport = await documentService.upload({
+            file: ownerPassportFile,
+            entityType: "COMPANY_OWNER",
+            companyOwnerId: latestOwner.id,
+            category: "PASSPORT_COPY",
+            replaceExisting: true,
+          });
+          latestOwner = { ...latestOwner, passportCopy: uploadedPassport };
+          upsertOwnerInState(latestOwner);
+          setOwnerPassportFile(null);
+        } catch (uploadErr) {
+          setEditingOwner(latestOwner);
+          const msg = parseApiError(
+            uploadErr,
+            "Failed to upload Passport Copy."
+          ).message;
+          setOwnerFieldErrors((p) => ({ ...p, passportCopy: msg }));
+          setOwnerGeneralError(
+            "Owner details saved, but Passport Copy upload failed. Please try again."
+          );
+          return;
+        }
+      }
+
       setOwnerModalOpen(false);
       pushToast({ type: "success", title: "Owner saved" });
     } catch (err) {
@@ -941,6 +1036,7 @@ export default function CompanyDetailsPage() {
                       uploadablePrimary.find(
                         (cat) => !details.documents.some((d) => d.category === cat)
                       ) ?? "OTHER";
+                    setDocUploadOwnerId(null);
                     setReplacingDoc(null);
                     setDocDefaultCategory(nextMissing);
                     setDocUploadOpen(true);
@@ -1076,6 +1172,7 @@ export default function CompanyDetailsPage() {
                               doc={doc}
                               onPreview={setPreviewDoc}
                               onReplace={(d) => {
+                                setDocUploadOwnerId(null);
                                 setDocDefaultCategory(d.category);
                                 setReplacingDoc(d);
                                 setDocUploadOpen(true);
@@ -1107,6 +1204,7 @@ export default function CompanyDetailsPage() {
                               variant="secondary"
                               size="sm"
                               onClick={() => {
+                                setDocUploadOwnerId(null);
                                 setReplacingDoc(null);
                                 setDocDefaultCategory(cat);
                                 setDocUploadOpen(true);
@@ -1125,9 +1223,7 @@ export default function CompanyDetailsPage() {
 
               {(() => {
                 const otherDocs = details.documents.filter(
-                  (d) =>
-                    !COMPANY_PRIMARY_DOC_CATEGORIES.includes(d.category) &&
-                    !COMPANY_OWNED_DOC_CATEGORIES.includes(d.category)
+                  (d) => !COMPANY_PRIMARY_DOC_CATEGORIES.includes(d.category)
                 );
                 if (otherDocs.length === 0) return null;
                 return (
@@ -1151,6 +1247,7 @@ export default function CompanyDetailsPage() {
                             doc={doc}
                             onPreview={setPreviewDoc}
                             onReplace={(d) => {
+                              setDocUploadOwnerId(null);
                               setDocDefaultCategory(d.category);
                               setReplacingDoc(d);
                               setDocUploadOpen(true);
@@ -1203,6 +1300,8 @@ export default function CompanyDetailsPage() {
                       setOwnerPhone("");
                       setOwnerEmail("");
                       setOwnerEmiratesId("");
+                      setOwnerEmiratesIdFile(null);
+                      setOwnerPassportFile(null);
                       setOwnerFieldErrors({});
                       setOwnerGeneralError(null);
                       setOwnerModalOpen(true);
@@ -1219,140 +1318,163 @@ export default function CompanyDetailsPage() {
                 </p>
               ) : (
                 <div className="divide-y divide-slate-200">
-                  {details.owners.map((owner) => (
-                    <div
-                      key={owner.id}
-                      className="flex items-start justify-between gap-2 px-5 py-3"
-                    >
-                      <div className="text-xs">
-                        <p className="text-sm font-medium text-slate-900">
-                          {owner.name}
-                        </p>
-                        <p className="text-slate-600">
-                          {owner.phone || "—"} &middot; {owner.email || "—"}
-                        </p>
-                        {owner.emiratesId && (
-                          <p className="text-slate-500">
-                            Emirates ID: {owner.emiratesId}
-                          </p>
-                        )}
-                      </div>
-                      {canManageOwners && (
-                        <div className="flex items-center gap-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => {
-                              setEditingOwner(owner);
-                              setOwnerName(owner.name);
-                              setOwnerPhone(owner.phone);
-                              setOwnerEmail(owner.email);
-                              setOwnerEmiratesId(owner.emiratesId);
-                              setOwnerFieldErrors({});
-                              setOwnerGeneralError(null);
-                              setOwnerModalOpen(true);
-                            }}
-                          >
-                            <Edit2 className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-rose-700 hover:bg-rose-50"
-                            onClick={() => setDeletingOwner(owner)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
+                  {details.owners.map((owner) => {
+                    const ownerDocs: Array<{
+                      category: DocumentCategory;
+                      doc: DocumentRecord | null;
+                    }> = [
+                      {
+                        category: "EMIRATES_ID_COPY",
+                        doc: owner.emiratesIdCopy ?? null,
+                      },
+                      {
+                        category: "PASSPORT_COPY",
+                        doc: owner.passportCopy ?? null,
+                      },
+                    ];
 
-              {/* Company Owned – Additional Documents */}
-              <div className="border-t border-slate-200 px-5 py-4">
-                <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Company Owner &ndash; Additional Documents
-                </h3>
-                <div className="divide-y divide-slate-200 rounded border border-slate-200">
-                  {COMPANY_OWNED_DOC_CATEGORIES.map((cat) => {
-                    const doc =
-                      details.documents.find((d) => d.category === cat) ?? null;
                     return (
-                      <div
-                        key={cat}
-                        className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-                      >
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm font-medium text-slate-900">
-                              {CATEGORY_LABELS[cat]}
-                            </span>
-                            <span
-                              className={`inline-flex rounded border px-2 py-0.5 text-[11px] font-medium ${doc
-                                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                : "border-slate-200 bg-slate-50 text-slate-600"
-                                }`}
-                            >
-                              {doc ? "Uploaded" : "Missing"}
-                            </span>
+                      <div key={owner.id} className="space-y-3 px-5 py-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="text-xs">
+                            <p className="text-sm font-medium text-slate-900">
+                              {owner.name}
+                            </p>
+                            <p className="text-slate-600">
+                              {owner.phone || "—"} &middot; {owner.email || "—"}
+                            </p>
+                            {owner.emiratesId && (
+                              <p className="text-slate-500">
+                                Emirates ID: {owner.emiratesId}
+                              </p>
+                            )}
                           </div>
-                          {doc && <DocumentMetaBadge doc={doc} />}
+                          {canManageOwners && (
+                            <div className="flex items-center gap-1">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => {
+                                  setEditingOwner(owner);
+                                  setOwnerName(owner.name);
+                                  setOwnerPhone(owner.phone);
+                                  setOwnerEmail(owner.email);
+                                  setOwnerEmiratesId(owner.emiratesId);
+                                  setOwnerEmiratesIdFile(null);
+                                  setOwnerPassportFile(null);
+                                  setOwnerFieldErrors({});
+                                  setOwnerGeneralError(null);
+                                  setOwnerModalOpen(true);
+                                }}
+                              >
+                                <Edit2 className="h-3.5 w-3.5" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="text-rose-700 hover:bg-rose-50"
+                                onClick={() => setDeletingOwner(owner)}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
+                          )}
                         </div>
 
-                        <div>
-                          {doc ? (
-                            <DocumentRowActions
-                              doc={doc}
-                              onPreview={setPreviewDoc}
-                              onReplace={(d) => {
-                                setDocDefaultCategory(d.category);
-                                setReplacingDoc(d);
-                                setDocUploadOpen(true);
-                              }}
-                              onDeleted={(docId) => {
-                                setDetails((prev) =>
-                                  prev
-                                    ? {
-                                      ...prev,
-                                      documents: removeDocumentFromList(
-                                        prev.documents,
-                                        docId
-                                      ),
-                                    }
-                                    : prev
-                                );
-                                pushToast({
-                                  type: "success",
-                                  title: "Document deleted",
-                                });
-                                void loadDetails({ silent: true });
-                              }}
-                              onError={(msg) =>
-                                pushToast({ type: "error", title: msg })
-                              }
-                            />
-                          ) : canUploadDocs ? (
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => {
-                                setReplacingDoc(null);
-                                setDocDefaultCategory(cat);
-                                setDocUploadOpen(true);
-                              }}
+                        <div className="divide-y divide-slate-200 rounded border border-slate-200 bg-slate-50/50">
+                          {ownerDocs.map(({ category: cat, doc }) => (
+                            <div
+                              key={cat}
+                              className="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between"
                             >
-                              <Upload className="h-3.5 w-3.5" />
-                              <span>Upload</span>
-                            </Button>
-                          ) : null}
+                              <div className="space-y-0.5">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-xs font-medium text-slate-800">
+                                    {CATEGORY_LABELS[cat]}
+                                  </span>
+                                  <span
+                                    className={`inline-flex rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                                      doc
+                                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                        : "border-slate-200 bg-white text-slate-500"
+                                    }`}
+                                  >
+                                    {doc ? "Uploaded" : "Not Uploaded"}
+                                  </span>
+                                </div>
+                                {doc && <DocumentMetaBadge doc={doc} />}
+                              </div>
+
+                              <div>
+                                {doc ? (
+                                  <DocumentRowActions
+                                    doc={doc}
+                                    onPreview={setPreviewDoc}
+                                    onReplace={(d) => {
+                                      setDocUploadOwnerId(owner.id);
+                                      setDocDefaultCategory(d.category);
+                                      setReplacingDoc(d);
+                                      setDocUploadOpen(true);
+                                    }}
+                                    onDeleted={(docId) => {
+                                      setDetails((prev) =>
+                                        prev
+                                          ? {
+                                              ...prev,
+                                              owners: prev.owners.map((o) =>
+                                                o.id === owner.id
+                                                  ? {
+                                                      ...o,
+                                                      emiratesIdCopy:
+                                                        o.emiratesIdCopy?.id ===
+                                                        docId
+                                                          ? null
+                                                          : o.emiratesIdCopy,
+                                                      passportCopy:
+                                                        o.passportCopy?.id ===
+                                                        docId
+                                                          ? null
+                                                          : o.passportCopy,
+                                                    }
+                                                  : o
+                                              ),
+                                            }
+                                          : prev
+                                      );
+                                      pushToast({
+                                        type: "success",
+                                        title: "Document deleted",
+                                      });
+                                      void loadDetails({ silent: true });
+                                    }}
+                                    onError={(msg) =>
+                                      pushToast({ type: "error", title: msg })
+                                    }
+                                  />
+                                ) : canUploadDocs ? (
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    onClick={() => {
+                                      setDocUploadOwnerId(owner.id);
+                                      setReplacingDoc(null);
+                                      setDocDefaultCategory(cat);
+                                      setDocUploadOpen(true);
+                                    }}
+                                  >
+                                    <Upload className="h-3.5 w-3.5" />
+                                    <span>Upload</span>
+                                  </Button>
+                                ) : null}
+                              </div>
+                            </div>
+                          ))}
                         </div>
                       </div>
                     );
                   })}
                 </div>
-              </div>
+              )}
             </section>
 
             <section className="rounded-md border border-slate-200 bg-white shadow-xs">
@@ -1756,6 +1878,193 @@ export default function CompanyDetailsPage() {
                   setOwnerFieldErrors((p) => ({ ...p, emiratesId: "" }));
                 }}
               />
+
+              {canUploadDocs && (
+                <div className="space-y-3 border-t border-slate-200 pt-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                      Emirates ID Copy (Optional)
+                    </label>
+                    {editingOwner?.emiratesIdCopy && (
+                      <div className="mb-1.5 flex items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
+                        <span className="truncate font-medium text-slate-800">
+                          {editingOwner.emiratesIdCopy.originalFilename}
+                        </span>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {can("documents.view") && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewDoc(
+                                  editingOwner.emiratesIdCopy ?? null
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-200/70 cursor-pointer"
+                            >
+                              <Eye className="h-3 w-3" />
+                              <span>View</span>
+                            </button>
+                          )}
+                          {can("documents.download") && (
+                            <button
+                              type="button"
+                              disabled={
+                                downloadingOwnerDocId ===
+                                editingOwner.emiratesIdCopy.id
+                              }
+                              onClick={async () => {
+                                const doc = editingOwner.emiratesIdCopy;
+                                if (!doc) return;
+                                setDownloadingOwnerDocId(doc.id);
+                                try {
+                                  await documentService.downloadFile(
+                                    doc.id,
+                                    doc.originalFilename
+                                  );
+                                } catch (err) {
+                                  pushToast({
+                                    type: "error",
+                                    title: getApiErrorMessage(err),
+                                  });
+                                } finally {
+                                  setDownloadingOwnerDocId(null);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-200/70 cursor-pointer disabled:opacity-50"
+                            >
+                              <Download className="h-3 w-3" />
+                              <span>
+                                {downloadingOwnerDocId ===
+                                editingOwner.emiratesIdCopy.id
+                                  ? "..."
+                                  : "Download"}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    <input
+                      type="file"
+                      accept=".png,.jpg,.jpeg,.pdf,.doc,.docx"
+                      onChange={(e) => {
+                        setOwnerEmiratesIdFile(e.target.files?.[0] ?? null);
+                        setOwnerFieldErrors((p) => ({
+                          ...p,
+                          emiratesIdCopy: "",
+                        }));
+                      }}
+                      className={`block w-full rounded-md border bg-white px-3 py-1.5 text-xs text-slate-700 file:mr-3 file:rounded file:border-0 file:bg-[#0f2440] file:px-3 file:py-1 file:text-xs file:font-medium file:text-white cursor-pointer ${
+                        ownerFieldErrors.emiratesIdCopy
+                          ? "border-rose-500"
+                          : "border-slate-300"
+                      }`}
+                    />
+                    {ownerEmiratesIdFile && (
+                      <p className="mt-1 truncate text-[11px] text-slate-500">
+                        Selected: {ownerEmiratesIdFile.name}
+                      </p>
+                    )}
+                    {ownerFieldErrors.emiratesIdCopy && (
+                      <p className="mt-1 text-xs text-rose-600">
+                        {ownerFieldErrors.emiratesIdCopy}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                      Passport Copy (Optional)
+                    </label>
+                    {editingOwner?.passportCopy && (
+                      <div className="mb-1.5 flex items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
+                        <span className="truncate font-medium text-slate-800">
+                          {editingOwner.passportCopy.originalFilename}
+                        </span>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {can("documents.view") && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewDoc(
+                                  editingOwner.passportCopy ?? null
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-200/70 cursor-pointer"
+                            >
+                              <Eye className="h-3 w-3" />
+                              <span>View</span>
+                            </button>
+                          )}
+                          {can("documents.download") && (
+                            <button
+                              type="button"
+                              disabled={
+                                downloadingOwnerDocId ===
+                                editingOwner.passportCopy.id
+                              }
+                              onClick={async () => {
+                                const doc = editingOwner.passportCopy;
+                                if (!doc) return;
+                                setDownloadingOwnerDocId(doc.id);
+                                try {
+                                  await documentService.downloadFile(
+                                    doc.id,
+                                    doc.originalFilename
+                                  );
+                                } catch (err) {
+                                  pushToast({
+                                    type: "error",
+                                    title: getApiErrorMessage(err),
+                                  });
+                                } finally {
+                                  setDownloadingOwnerDocId(null);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-200/70 cursor-pointer disabled:opacity-50"
+                            >
+                              <Download className="h-3 w-3" />
+                              <span>
+                                {downloadingOwnerDocId ===
+                                editingOwner.passportCopy.id
+                                  ? "..."
+                                  : "Download"}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    <input
+                      type="file"
+                      accept=".png,.jpg,.jpeg,.pdf,.doc,.docx"
+                      onChange={(e) => {
+                        setOwnerPassportFile(e.target.files?.[0] ?? null);
+                        setOwnerFieldErrors((p) => ({
+                          ...p,
+                          passportCopy: "",
+                        }));
+                      }}
+                      className={`block w-full rounded-md border bg-white px-3 py-1.5 text-xs text-slate-700 file:mr-3 file:rounded file:border-0 file:bg-[#0f2440] file:px-3 file:py-1 file:text-xs file:font-medium file:text-white cursor-pointer ${
+                        ownerFieldErrors.passportCopy
+                          ? "border-rose-500"
+                          : "border-slate-300"
+                      }`}
+                    />
+                    {ownerPassportFile && (
+                      <p className="mt-1 truncate text-[11px] text-slate-500">
+                        Selected: {ownerPassportFile.name}
+                      </p>
+                    )}
+                    {ownerFieldErrors.passportCopy && (
+                      <p className="mt-1 text-xs text-rose-600">
+                        {ownerFieldErrors.passportCopy}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="flex justify-end gap-2 pt-2">
                 <Button
                   variant="secondary"
@@ -1892,24 +2201,55 @@ export default function CompanyDetailsPage() {
       {/* Document Upload / Replace & Preview */}
       <DocumentUploadModal
         open={docUploadOpen}
-        entityType="COMPANY"
-        companyId={companyId}
-        categories={COMPANY_UPLOADABLE_DOC_CATEGORIES}
+        entityType={docUploadOwnerId ? "COMPANY_OWNER" : "COMPANY"}
+        companyId={docUploadOwnerId ? undefined : companyId}
+        companyOwnerId={docUploadOwnerId ?? undefined}
+        categories={
+          docUploadOwnerId
+            ? COMPANY_OWNED_DOC_CATEGORIES
+            : COMPANY_UPLOADABLE_DOC_CATEGORIES
+        }
         defaultCategory={docDefaultCategory}
         replacingDocument={replacingDoc}
         onClose={() => {
           setDocUploadOpen(false);
+          setDocUploadOwnerId(null);
           setReplacingDoc(null);
         }}
         onUploaded={(saved) => {
-          setDetails((prev) =>
-            prev
-              ? {
-                ...prev,
-                documents: mergeSavedDocument(prev.documents, saved),
-              }
-              : prev
-          );
+          if (saved.entityType === "COMPANY_OWNER" && saved.companyOwnerId) {
+            setDetails((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    owners: prev.owners.map((o) =>
+                      o.id === saved.companyOwnerId
+                        ? {
+                            ...o,
+                            emiratesIdCopy:
+                              saved.category === "EMIRATES_ID_COPY"
+                                ? saved
+                                : o.emiratesIdCopy,
+                            passportCopy:
+                              saved.category === "PASSPORT_COPY"
+                                ? saved
+                                : o.passportCopy,
+                          }
+                        : o
+                    ),
+                  }
+                : prev
+            );
+          } else {
+            setDetails((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    documents: mergeSavedDocument(prev.documents, saved),
+                  }
+                : prev
+            );
+          }
           pushToast({ type: "success", title: "Document saved" });
           void loadDetails({ silent: true });
         }}

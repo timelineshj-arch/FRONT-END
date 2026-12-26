@@ -30,6 +30,7 @@ export const documentService = {
     entityType: DocumentEntityType;
     companyId?: string;
     employeeId?: string;
+    companyOwnerId?: string;
     category: DocumentCategory;
     issueDate?: string;
     expiryDate?: string;
@@ -40,6 +41,9 @@ export const documentService = {
     formData.append("entityType", params.entityType);
     if (params.companyId) formData.append("companyId", params.companyId);
     if (params.employeeId) formData.append("employeeId", params.employeeId);
+    if (params.companyOwnerId) {
+      formData.append("companyOwnerId", params.companyOwnerId);
+    }
     formData.append("category", params.category);
     if (params.issueDate) formData.append("issueDate", params.issueDate);
     if (params.expiryDate) formData.append("expiryDate", params.expiryDate);

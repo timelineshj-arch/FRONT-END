@@ -79,6 +79,7 @@ interface DocumentUploadModalProps {
   entityType: DocumentEntityType;
   companyId?: string;
   employeeId?: string;
+  companyOwnerId?: string;
   categories: DocumentCategory[];
   defaultCategory?: DocumentCategory;
   replacingDocument?: DocumentRecord | null;
@@ -91,7 +92,7 @@ export function DocumentUploadModal(props: DocumentUploadModalProps) {
 
   const modalKey = props.replacingDocument
     ? `replace-${props.replacingDocument.id}`
-    : `upload-${props.entityType}-${props.companyId ?? props.employeeId ?? ""}-${props.defaultCategory ?? ""}`;
+    : `upload-${props.entityType}-${props.companyOwnerId ?? props.companyId ?? props.employeeId ?? ""}-${props.defaultCategory ?? ""}`;
 
   return <DocumentUploadModalContent key={modalKey} {...props} />;
 }
@@ -100,6 +101,7 @@ function DocumentUploadModalContent({
   entityType,
   companyId,
   employeeId,
+  companyOwnerId,
   categories,
   defaultCategory,
   replacingDocument,
@@ -154,7 +156,8 @@ function DocumentUploadModalContent({
     ? categories
     : categories.filter((cat) => cat !== "E_CHANNEL");
 
-  const supportsDates = !NO_DATE_CATEGORIES.has(category);
+  const supportsDates =
+    entityType !== "COMPANY_OWNER" && !NO_DATE_CATEGORIES.has(category);
   const isEditingExisting = Boolean(replacingDocument);
   const isDatesOnlyCategory = category === "E_CHANNEL";
 
@@ -204,6 +207,7 @@ function DocumentUploadModalContent({
           entityType,
           companyId,
           employeeId,
+          companyOwnerId,
           category,
           issueDate: supportsDates ? issueDate || undefined : undefined,
           expiryDate: supportsDates ? expiryDate || undefined : undefined,
@@ -249,7 +253,9 @@ function DocumentUploadModalContent({
             {replacingDocument
               ? isDatesOnlyCategory
                 ? "Update Document Dates"
-                : "Update Document Dates / Replace File"
+                : supportsDates
+                  ? "Update Document Dates / Replace File"
+                  : "Replace Document"
               : "Upload Document"}
           </h2>
           <button
@@ -304,10 +310,12 @@ function DocumentUploadModalContent({
               <span className="break-all">
                 {replacingDocument.originalFilename}
               </span>
-              <p className="mt-0.5 text-[11px] text-slate-500">
-                Leave file empty to update dates only without replacing the
-                uploaded file.
-              </p>
+              {supportsDates && (
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Leave file empty to update dates only without replacing the
+                  uploaded file.
+                </p>
+              )}
             </div>
           )}
 
@@ -683,7 +691,8 @@ export function DocumentRowActions({
   const canDownload = can("documents.download");
   const canUpload = can("documents.upload");
   const canDelete = can("documents.delete");
-  const supportsDates = !NO_DATE_CATEGORIES.has(doc.category);
+  const supportsDates =
+    doc.entityType !== "COMPANY_OWNER" && !NO_DATE_CATEGORIES.has(doc.category);
 
   const handleDownload = async () => {
     if (downloading) return;
@@ -755,7 +764,7 @@ export function DocumentRowActions({
             <span>Edit</span>
           </Button>
         )}
-        {/* {canUpload && doc.category !== "E_CHANNEL" && (
+        {canUpload && doc.entityType === "COMPANY_OWNER" && (
           <Button
             variant="ghost"
             size="sm"
@@ -765,7 +774,7 @@ export function DocumentRowActions({
             <RefreshCw className="h-3.5 w-3.5" />
             <span>Replace</span>
           </Button>
-        )} */}
+        )}
         {canDelete && (
           <Button
             variant="ghost"
@@ -801,7 +810,8 @@ export function DocumentRowActions({
 }
 
 export function DocumentMetaBadge({ doc }: { doc: DocumentRecord }) {
-  const showDates = !NO_DATE_CATEGORIES.has(doc.category);
+  const showDates =
+    doc.entityType !== "COMPANY_OWNER" && !NO_DATE_CATEGORIES.has(doc.category);
   return (
     <div className="text-xs text-slate-600">
       <div className="font-medium text-slate-900 truncate max-w-[220px]">

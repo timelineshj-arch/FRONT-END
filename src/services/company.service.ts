@@ -112,8 +112,12 @@ export const companyService = {
     return res.data.data;
   },
 
-  async create(data: CompanyFormInput): Promise<Company> {
-    const res = await api.post<ApiEnvelope<Company>>("/companies", data);
+  async create(
+    data: CompanyFormInput
+  ): Promise<Company & { owners?: CompanyOwner[] }> {
+    const res = await api.post<
+      ApiEnvelope<Company & { owners?: CompanyOwner[] }>
+    >("/companies", data);
     invalidateDropdownCache();
     return res.data.data;
   },

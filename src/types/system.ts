@@ -59,6 +59,8 @@ export interface CompanyOwner extends AuditMetadata {
   phone: string;
   email: string;
   emiratesId: string;
+  emiratesIdCopy?: DocumentRecord | null;
+  passportCopy?: DocumentRecord | null;
 }
 
 export interface CompanyAdditionalField extends AuditMetadata {
@@ -70,7 +72,7 @@ export interface CompanyAdditionalField extends AuditMetadata {
   maskedPassword: string;
 }
 
-export type DocumentEntityType = "COMPANY" | "EMPLOYEE";
+export type DocumentEntityType = "COMPANY" | "EMPLOYEE" | "COMPANY_OWNER";
 
 export type DocumentCategory =
   | "TRADE_LICENCE"
@@ -92,6 +94,7 @@ export interface DocumentRecord extends AuditMetadata {
   entityType: DocumentEntityType;
   companyId: string | null;
   employeeId: string | null;
+  companyOwnerId?: string | null;
   category: DocumentCategory;
   resourceType: "IMAGE" | "RAW";
   originalFilename: string;

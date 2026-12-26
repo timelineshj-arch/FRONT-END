@@ -1,12 +1,23 @@
 "use client";
 
 import React, { useRef, useState } from "react";
-import { Eye, EyeOff, Plus, Trash2, X } from "lucide-react";
+import { Eye, EyeOff, Plus, Trash2, Upload, X } from "lucide-react";
 import { Company } from "@/types/system";
 import { CompanyFormInput, companyService } from "@/services/company.service";
+import { documentService } from "@/services/document.service";
 import { parseApiError, pickUnmappedErrors } from "@/services/api";
+import { useAuth } from "@/context/AuthContext";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+
+const ALLOWED_OWNER_DOC_EXTENSIONS = new Set([
+  "png",
+  "jpg",
+  "jpeg",
+  "pdf",
+  "doc",
+  "docx",
+]);
 
 interface CompanyFormModalProps {
   open: boolean;
@@ -57,6 +68,8 @@ function CompanyFormModalContent({
   onErrorToast,
 }: Omit<CompanyFormModalProps, "open">) {
   const isEdit = Boolean(editingCompany);
+  const { can } = useAuth();
+  const canUploadDocs = can("documents.upload");
 
   const [name, setName] = useState(editingCompany?.name ?? "");
   const [email, setEmail] = useState(editingCompany?.email ?? "");
@@ -66,7 +79,14 @@ function CompanyFormModalContent({
   );
 
   const [owners, setOwners] = useState<
-    Array<{ name: string; phone: string; email: string; emiratesId: string }>
+    Array<{
+      name: string;
+      phone: string;
+      email: string;
+      emiratesId: string;
+      emiratesIdCopyFile: File | null;
+      passportCopyFile: File | null;
+    }>
   >([]);
   const [additionalFields, setAdditionalFields] = useState<
     Array<{
@@ -108,7 +128,9 @@ function CompanyFormModalContent({
           owner.name.trim() ||
           owner.phone.trim() ||
           owner.email.trim() ||
-          owner.emiratesId.trim();
+          owner.emiratesId.trim() ||
+          owner.emiratesIdCopyFile ||
+          owner.passportCopyFile;
         if (hasAny && !owner.name.trim()) {
           localErrors[`owners.${idx}.name`] = "Owner name is required.";
         }
@@ -118,6 +140,22 @@ function CompanyFormModalContent({
         ) {
           localErrors[`owners.${idx}.email`] =
             "Please enter a valid email address.";
+        }
+        if (owner.emiratesIdCopyFile) {
+          const ext =
+            owner.emiratesIdCopyFile.name.split(".").pop()?.toLowerCase() ?? "";
+          if (!ALLOWED_OWNER_DOC_EXTENSIONS.has(ext)) {
+            localErrors[`owners.${idx}.emiratesIdCopyFile`] =
+              `Unsupported file ".${ext}". Allowed: PNG, JPG, JPEG, PDF, DOC, DOCX.`;
+          }
+        }
+        if (owner.passportCopyFile) {
+          const ext =
+            owner.passportCopyFile.name.split(".").pop()?.toLowerCase() ?? "";
+          if (!ALLOWED_OWNER_DOC_EXTENSIONS.has(ext)) {
+            localErrors[`owners.${idx}.passportCopyFile`] =
+              `Unsupported file ".${ext}". Allowed: PNG, JPG, JPEG, PDF, DOC, DOCX.`;
+          }
         }
       });
 
@@ -156,10 +194,18 @@ function CompanyFormModalContent({
         alternativePhone: alternativePhone.trim(),
       };
 
+      const validOwners = !isEdit
+        ? owners.filter((o) => o.name.trim().length > 0)
+        : [];
+
       if (!isEdit) {
-        const validOwners = owners.filter((o) => o.name.trim().length > 0);
         if (validOwners.length > 0) {
-          payload.owners = validOwners;
+          payload.owners = validOwners.map((o) => ({
+            name: o.name.trim(),
+            phone: o.phone.trim(),
+            email: o.email.trim(),
+            emiratesId: o.emiratesId.trim(),
+          }));
         }
         const validFields = additionalFields
           .filter(
@@ -178,12 +224,63 @@ function CompanyFormModalContent({
         }
       }
 
-      const saved = editingCompany
-        ? await companyService.update(editingCompany.id, payload)
-        : await companyService.create(payload);
+      if (editingCompany) {
+        const saved = await companyService.update(editingCompany.id, payload);
+        onSaved(saved);
+        onClose();
+      } else {
+        const created = await companyService.create(payload);
 
-      onSaved(saved);
-      onClose();
+        if (canUploadDocs && created.owners && created.owners.length > 0) {
+          const uploadErrors: string[] = [];
+          for (let idx = 0; idx < validOwners.length; idx += 1) {
+            const draftOwner = validOwners[idx];
+            const createdOwner = created.owners[idx];
+            if (!createdOwner) continue;
+
+            if (draftOwner.emiratesIdCopyFile) {
+              try {
+                await documentService.upload({
+                  file: draftOwner.emiratesIdCopyFile,
+                  entityType: "COMPANY_OWNER",
+                  companyOwnerId: createdOwner.id,
+                  category: "EMIRATES_ID_COPY",
+                  replaceExisting: true,
+                });
+              } catch (uploadErr) {
+                uploadErrors.push(
+                  `${createdOwner.name} (Emirates ID Copy): ${parseApiError(uploadErr, "Upload failed.").message}`
+                );
+              }
+            }
+
+            if (draftOwner.passportCopyFile) {
+              try {
+                await documentService.upload({
+                  file: draftOwner.passportCopyFile,
+                  entityType: "COMPANY_OWNER",
+                  companyOwnerId: createdOwner.id,
+                  category: "PASSPORT_COPY",
+                  replaceExisting: true,
+                });
+              } catch (uploadErr) {
+                uploadErrors.push(
+                  `${createdOwner.name} (Passport Copy): ${parseApiError(uploadErr, "Upload failed.").message}`
+                );
+              }
+            }
+          }
+
+          if (uploadErrors.length > 0 && onErrorToast) {
+            onErrorToast(
+              `Company created, but some owner documents failed to upload: ${uploadErrors.join("; ")}`
+            );
+          }
+        }
+
+        onSaved(created);
+        onClose();
+      }
     } catch (err) {
       const parsed = parseApiError(err, "Failed to save company.");
       const mapped = { ...parsed.fieldErrors };
@@ -313,7 +410,14 @@ function CompanyFormModalContent({
                   onClick={() =>
                     setOwners((prev) => [
                       ...prev,
-                      { name: "", phone: "", email: "", emiratesId: "" },
+                      {
+                        name: "",
+                        phone: "",
+                        email: "",
+                        emiratesId: "",
+                        emiratesIdCopyFile: null,
+                        passportCopyFile: null,
+                      },
                     ])
                   }
                 >
@@ -331,92 +435,180 @@ function CompanyFormModalContent({
                   {owners.map((owner, idx) => (
                     <div
                       key={idx}
-                      className="grid grid-cols-1 gap-2 rounded border border-slate-200 bg-slate-50 p-3 sm:grid-cols-4"
+                      className="space-y-2.5 rounded border border-slate-200 bg-slate-50 p-3"
                     >
-                      <div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                        <div>
+                          <input
+                            type="text"
+                            placeholder="Owner Name *"
+                            value={owner.name}
+                            onChange={(e) => {
+                              const next = [...owners];
+                              next[idx] = { ...next[idx], name: e.target.value };
+                              setOwners(next);
+                              clearFieldError(`owners.${idx}.name`);
+                            }}
+                            className={`w-full rounded border bg-white px-2.5 py-1.5 text-xs ${
+                              fieldErrors[`owners.${idx}.name`]
+                                ? "border-rose-500"
+                                : "border-slate-300"
+                            }`}
+                          />
+                          {fieldErrors[`owners.${idx}.name`] && (
+                            <p className="mt-1 text-[11px] text-rose-600">
+                              {fieldErrors[`owners.${idx}.name`]}
+                            </p>
+                          )}
+                        </div>
                         <input
                           type="text"
-                          placeholder="Owner Name *"
-                          value={owner.name}
+                          placeholder="Phone"
+                          value={owner.phone}
                           onChange={(e) => {
                             const next = [...owners];
-                            next[idx] = { ...next[idx], name: e.target.value };
-                            setOwners(next);
-                            clearFieldError(`owners.${idx}.name`);
-                          }}
-                          className={`w-full rounded border bg-white px-2.5 py-1.5 text-xs ${
-                            fieldErrors[`owners.${idx}.name`]
-                              ? "border-rose-500"
-                              : "border-slate-300"
-                          }`}
-                        />
-                        {fieldErrors[`owners.${idx}.name`] && (
-                          <p className="mt-1 text-[11px] text-rose-600">
-                            {fieldErrors[`owners.${idx}.name`]}
-                          </p>
-                        )}
-                      </div>
-                      <input
-                        type="text"
-                        placeholder="Phone"
-                        value={owner.phone}
-                        onChange={(e) => {
-                          const next = [...owners];
-                          next[idx] = { ...next[idx], phone: e.target.value };
-                          setOwners(next);
-                        }}
-                        className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs self-start"
-                      />
-                      <div>
-                        <input
-                          type="email"
-                          placeholder="Email"
-                          value={owner.email}
-                          onChange={(e) => {
-                            const next = [...owners];
-                            next[idx] = { ...next[idx], email: e.target.value };
-                            setOwners(next);
-                            clearFieldError(`owners.${idx}.email`);
-                          }}
-                          className={`w-full rounded border bg-white px-2.5 py-1.5 text-xs ${
-                            fieldErrors[`owners.${idx}.email`]
-                              ? "border-rose-500"
-                              : "border-slate-300"
-                          }`}
-                        />
-                        {fieldErrors[`owners.${idx}.email`] && (
-                          <p className="mt-1 text-[11px] text-rose-600">
-                            {fieldErrors[`owners.${idx}.email`]}
-                          </p>
-                        )}
-                      </div>
-                      <div className="flex gap-1.5 self-start">
-                        <input
-                          type="text"
-                          placeholder="Emirates ID"
-                          value={owner.emiratesId}
-                          onChange={(e) => {
-                            const next = [...owners];
-                            next[idx] = {
-                              ...next[idx],
-                              emiratesId: e.target.value,
-                            };
+                            next[idx] = { ...next[idx], phone: e.target.value };
                             setOwners(next);
                           }}
-                          className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs self-start"
                         />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setOwners((prev) =>
-                              prev.filter((_, i) => i !== idx)
-                            )
-                          }
-                          className="rounded p-1.5 text-rose-600 hover:bg-rose-50 cursor-pointer"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        <div>
+                          <input
+                            type="email"
+                            placeholder="Email"
+                            value={owner.email}
+                            onChange={(e) => {
+                              const next = [...owners];
+                              next[idx] = {
+                                ...next[idx],
+                                email: e.target.value,
+                              };
+                              setOwners(next);
+                              clearFieldError(`owners.${idx}.email`);
+                            }}
+                            className={`w-full rounded border bg-white px-2.5 py-1.5 text-xs ${
+                              fieldErrors[`owners.${idx}.email`]
+                                ? "border-rose-500"
+                                : "border-slate-300"
+                            }`}
+                          />
+                          {fieldErrors[`owners.${idx}.email`] && (
+                            <p className="mt-1 text-[11px] text-rose-600">
+                              {fieldErrors[`owners.${idx}.email`]}
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex gap-1.5 self-start">
+                          <input
+                            type="text"
+                            placeholder="Emirates ID"
+                            value={owner.emiratesId}
+                            onChange={(e) => {
+                              const next = [...owners];
+                              next[idx] = {
+                                ...next[idx],
+                                emiratesId: e.target.value,
+                              };
+                              setOwners(next);
+                            }}
+                            className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOwners((prev) =>
+                                prev.filter((_, i) => i !== idx)
+                              )
+                            }
+                            className="rounded p-1.5 text-rose-600 hover:bg-rose-50 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
+
+                      {canUploadDocs && (
+                        <div className="grid grid-cols-1 gap-2 border-t border-slate-200 pt-2 sm:grid-cols-2">
+                          <div>
+                            <label className="mb-1 flex items-center gap-1 text-[11px] font-medium text-slate-600">
+                              <Upload className="h-3 w-3" />
+                              <span>Emirates ID Copy (Optional)</span>
+                            </label>
+                            <input
+                              type="file"
+                              accept=".png,.jpg,.jpeg,.pdf,.doc,.docx"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0] ?? null;
+                                const next = [...owners];
+                                next[idx] = {
+                                  ...next[idx],
+                                  emiratesIdCopyFile: file,
+                                };
+                                setOwners(next);
+                                clearFieldError(
+                                  `owners.${idx}.emiratesIdCopyFile`
+                                );
+                              }}
+                              className={`block w-full rounded border bg-white px-2 py-1 text-[11px] text-slate-700 file:mr-2 file:rounded file:border-0 file:bg-[#0f2440] file:px-2 py-0.5 file:text-[11px] file:text-white cursor-pointer ${
+                                fieldErrors[`owners.${idx}.emiratesIdCopyFile`]
+                                  ? "border-rose-500"
+                                  : "border-slate-300"
+                              }`}
+                            />
+                            {owner.emiratesIdCopyFile && (
+                              <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                                {owner.emiratesIdCopyFile.name}
+                              </p>
+                            )}
+                            {fieldErrors[`owners.${idx}.emiratesIdCopyFile`] && (
+                              <p className="mt-0.5 text-[11px] text-rose-600">
+                                {
+                                  fieldErrors[
+                                    `owners.${idx}.emiratesIdCopyFile`
+                                  ]
+                                }
+                              </p>
+                            )}
+                          </div>
+                          <div>
+                            <label className="mb-1 flex items-center gap-1 text-[11px] font-medium text-slate-600">
+                              <Upload className="h-3 w-3" />
+                              <span>Passport Copy (Optional)</span>
+                            </label>
+                            <input
+                              type="file"
+                              accept=".png,.jpg,.jpeg,.pdf,.doc,.docx"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0] ?? null;
+                                const next = [...owners];
+                                next[idx] = {
+                                  ...next[idx],
+                                  passportCopyFile: file,
+                                };
+                                setOwners(next);
+                                clearFieldError(
+                                  `owners.${idx}.passportCopyFile`
+                                );
+                              }}
+                              className={`block w-full rounded border bg-white px-2 py-1 text-[11px] text-slate-700 file:mr-2 file:rounded file:border-0 file:bg-[#0f2440] file:px-2 py-0.5 file:text-[11px] file:text-white cursor-pointer ${
+                                fieldErrors[`owners.${idx}.passportCopyFile`]
+                                  ? "border-rose-500"
+                                  : "border-slate-300"
+                              }`}
+                            />
+                            {owner.passportCopyFile && (
+                              <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                                {owner.passportCopyFile.name}
+                              </p>
+                            )}
+                            {fieldErrors[`owners.${idx}.passportCopyFile`] && (
+                              <p className="mt-0.5 text-[11px] text-rose-600">
+                                {fieldErrors[`owners.${idx}.passportCopyFile`]}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
