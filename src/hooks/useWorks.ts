@@ -9,16 +9,24 @@ import {
   WorkStatus,
 } from "@/types/work";
 import { CompanyOption, PaginationMeta } from "@/types/system";
-import { workService } from "@/services/work.service";
+import { WorksSectionsResponse, workService } from "@/services/work.service";
 import { companyService } from "@/services/company.service";
 import { getApiErrorMessage } from "@/services/api";
+import { getTodayLocalDate } from "@/lib/date-utils";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 
 const PAGE_SIZE = 20;
+const SECTION_PAGE_SIZE = 50;
 
-function sortWorksDeterministic(list: Work[]): Work[] {
+function sortWorksDeterministic(
+  list: Work[],
+  dateDirection: "asc" | "desc" = "desc"
+): Work[] {
   return [...list].sort((a, b) => {
     if (a.todoDate !== b.todoDate) {
+      if (dateDirection === "asc") {
+        return a.todoDate < b.todoDate ? -1 : 1;
+      }
       return a.todoDate > b.todoDate ? -1 : 1;
     }
     if (a.completionStatus !== b.completionStatus) {
@@ -51,6 +59,77 @@ function mergeUniqueWorks(existing: Work[], incoming: Work[]): Work[] {
   return merged;
 }
 
+function matchesSectionFilters(
+  work: Work,
+  filters: WorkFilterState,
+  debouncedSearch: string
+): boolean {
+  if (filters.companyId && work.companyId !== filters.companyId) {
+    return false;
+  }
+  if (
+    filters.completionStatus &&
+    work.completionStatus !== filters.completionStatus
+  ) {
+    return false;
+  }
+  if (filters.status && work.status !== filters.status) {
+    return false;
+  }
+  const q = debouncedSearch.trim().toLowerCase();
+  if (q) {
+    const matchTitle = (work.title ?? "").toLowerCase().includes(q);
+    const matchDesc = work.description.toLowerCase().includes(q);
+    const matchComp = work.companyName.toLowerCase().includes(q);
+    if (!matchTitle && !matchDesc && !matchComp) return false;
+  }
+  return true;
+}
+
+function upsertIntoSections(
+  prev: WorksSectionsResponse,
+  work: Work,
+  matches: boolean
+): WorksSectionsResponse {
+  const refDate = prev.referenceDate || getTodayLocalDate();
+
+  const removeFromBucket = (bucket: { items: Work[]; total: number }) => {
+    const hadItem = bucket.items.some((i) => i.id === work.id);
+    if (!hadItem) return bucket;
+    return {
+      items: bucket.items.filter((i) => i.id !== work.id),
+      total: Math.max(0, bucket.total - 1),
+    };
+  };
+
+  let today = removeFromBucket(prev.today);
+  let upcoming = removeFromBucket(prev.upcoming);
+  let previous = removeFromBucket(prev.previous);
+
+  if (!matches) {
+    return { referenceDate: refDate, today, upcoming, previous };
+  }
+
+  if (work.todoDate === refDate) {
+    today = {
+      items: sortWorksDeterministic([...today.items, work], "desc"),
+      total: today.total + 1,
+    };
+  } else if (work.todoDate > refDate) {
+    upcoming = {
+      items: sortWorksDeterministic([...upcoming.items, work], "asc"),
+      total: upcoming.total + 1,
+    };
+  } else {
+    previous = {
+      items: sortWorksDeterministic([...previous.items, work], "desc"),
+      total: previous.total + 1,
+    };
+  }
+
+  return { referenceDate: refDate, today, upcoming, previous };
+}
+
 export function useWorks(params: {
   viewMode: DateViewMode;
   selectedDate: string;
@@ -59,6 +138,14 @@ export function useWorks(params: {
   enabled: boolean;
 }) {
   const [works, setWorks] = useState<Work[]>([]);
+  const [sections, setSections] = useState<WorksSectionsResponse>({
+    referenceDate: "",
+    today: { items: [], total: 0 },
+    upcoming: { items: [], total: 0 },
+    previous: { items: [], total: 0 },
+  });
+  const [upcomingLimit, setUpcomingLimit] = useState(SECTION_PAGE_SIZE);
+  const [previousLimit, setPreviousLimit] = useState(SECTION_PAGE_SIZE);
   const [companies, setCompanies] = useState<CompanyOption[]>([]);
   const [meta, setMeta] = useState<PaginationMeta>({
     page: 1,
@@ -68,6 +155,9 @@ export function useWorks(params: {
   });
   const [isLoaded, setIsLoaded] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [loadingMoreSection, setLoadingMoreSection] = useState<
+    "upcoming" | "previous" | null
+  >(null);
   const [error, setError] = useState<string | null>(null);
 
   const requestSeqRef = useRef(0);
@@ -87,28 +177,42 @@ export function useWorks(params: {
   const fetchWorksWindow = useCallback(async () => {
     if (!params.enabled) return;
     const seq = ++requestSeqRef.current;
-    const loadedCount = Math.max(PAGE_SIZE, params.page * PAGE_SIZE);
     setError(null);
     try {
-      const res = await workService.list({
-        viewMode: params.viewMode,
-        selectedDate: activeSelectedDate || undefined,
-        search: debouncedSearch || undefined,
-        companyId: params.filters.companyId || undefined,
-        dateFilter: params.filters.dateFilter || undefined,
-        completionStatus: params.filters.completionStatus || undefined,
-        status: params.filters.status || undefined,
-        page: 1,
-        limit: loadedCount,
-      });
-      if (seq !== requestSeqRef.current) return;
-      setWorks(res.items);
-      setMeta({
-        page: params.page,
-        limit: PAGE_SIZE,
-        total: res.meta.total,
-        totalPages: Math.max(1, Math.ceil(res.meta.total / PAGE_SIZE)),
-      });
+      if (params.viewMode === "today") {
+        const res = await workService.listSections({
+          search: debouncedSearch || undefined,
+          companyId: params.filters.companyId || undefined,
+          completionStatus: params.filters.completionStatus || undefined,
+          status: params.filters.status || undefined,
+          todayLimit: 100,
+          upcomingLimit,
+          previousLimit,
+        });
+        if (seq !== requestSeqRef.current) return;
+        setSections(res);
+      } else {
+        const loadedCount = Math.max(PAGE_SIZE, params.page * PAGE_SIZE);
+        const res = await workService.list({
+          viewMode: params.viewMode,
+          selectedDate: activeSelectedDate || undefined,
+          search: debouncedSearch || undefined,
+          companyId: params.filters.companyId || undefined,
+          dateFilter: params.filters.dateFilter || undefined,
+          completionStatus: params.filters.completionStatus || undefined,
+          status: params.filters.status || undefined,
+          page: 1,
+          limit: loadedCount,
+        });
+        if (seq !== requestSeqRef.current) return;
+        setWorks(res.items);
+        setMeta({
+          page: params.page,
+          limit: PAGE_SIZE,
+          total: res.meta.total,
+          totalPages: Math.max(1, Math.ceil(res.meta.total / PAGE_SIZE)),
+        });
+      }
     } catch (err) {
       if (seq === requestSeqRef.current) {
         setError(getApiErrorMessage(err, "Unable to load works from server."));
@@ -117,6 +221,7 @@ export function useWorks(params: {
       if (seq === requestSeqRef.current) {
         setIsLoaded(true);
         setIsLoadingMore(false);
+        setLoadingMoreSection(null);
       }
     }
   }, [
@@ -129,6 +234,8 @@ export function useWorks(params: {
     params.filters.status,
     params.page,
     params.viewMode,
+    previousLimit,
+    upcomingLimit,
   ]);
 
   useEffect(() => {
@@ -150,37 +257,72 @@ export function useWorks(params: {
     let active = true;
     const seq = ++requestSeqRef.current;
 
-    void workService
-      .list({
-        viewMode: params.viewMode,
-        selectedDate: activeSelectedDate || undefined,
-        search: debouncedSearch || undefined,
-        companyId: params.filters.companyId || undefined,
-        dateFilter: params.filters.dateFilter || undefined,
-        completionStatus: params.filters.completionStatus || undefined,
-        status: params.filters.status || undefined,
-        page: params.page,
-        limit: PAGE_SIZE,
-      })
-      .then((res) => {
-        if (!active || seq !== requestSeqRef.current) return;
-        setWorks((prev) =>
-          params.page === 1 ? res.items : mergeUniqueWorks(prev, res.items)
-        );
-        setMeta(res.meta);
-        setError(null);
-      })
-      .catch((err) => {
-        if (active && seq === requestSeqRef.current) {
-          setError(getApiErrorMessage(err, "Unable to load works from server."));
-        }
-      })
-      .finally(() => {
-        if (active && seq === requestSeqRef.current) {
-          setIsLoaded(true);
-          setIsLoadingMore(false);
-        }
-      });
+    if (params.viewMode === "today") {
+      void workService
+        .listSections({
+          search: debouncedSearch || undefined,
+          companyId: params.filters.companyId || undefined,
+          completionStatus: params.filters.completionStatus || undefined,
+          status: params.filters.status || undefined,
+          todayLimit: 100,
+          upcomingLimit,
+          previousLimit,
+        })
+        .then((res) => {
+          if (!active || seq !== requestSeqRef.current) return;
+          setSections(res);
+          setError(null);
+        })
+        .catch((err) => {
+          if (active && seq === requestSeqRef.current) {
+            setError(
+              getApiErrorMessage(err, "Unable to load works from server.")
+            );
+          }
+        })
+        .finally(() => {
+          if (active && seq === requestSeqRef.current) {
+            setIsLoaded(true);
+            setIsLoadingMore(false);
+            setLoadingMoreSection(null);
+          }
+        });
+    } else {
+      void workService
+        .list({
+          viewMode: params.viewMode,
+          selectedDate: activeSelectedDate || undefined,
+          search: debouncedSearch || undefined,
+          companyId: params.filters.companyId || undefined,
+          dateFilter: params.filters.dateFilter || undefined,
+          completionStatus: params.filters.completionStatus || undefined,
+          status: params.filters.status || undefined,
+          page: params.page,
+          limit: PAGE_SIZE,
+        })
+        .then((res) => {
+          if (!active || seq !== requestSeqRef.current) return;
+          setWorks((prev) =>
+            params.page === 1 ? res.items : mergeUniqueWorks(prev, res.items)
+          );
+          setMeta(res.meta);
+          setError(null);
+        })
+        .catch((err) => {
+          if (active && seq === requestSeqRef.current) {
+            setError(
+              getApiErrorMessage(err, "Unable to load works from server.")
+            );
+          }
+        })
+        .finally(() => {
+          if (active && seq === requestSeqRef.current) {
+            setIsLoaded(true);
+            setIsLoadingMore(false);
+          }
+        });
+    }
+
     return () => {
       active = false;
     };
@@ -194,81 +336,148 @@ export function useWorks(params: {
     params.filters.status,
     params.page,
     params.viewMode,
+    previousLimit,
+    upcomingLimit,
   ]);
+
+  const applyLocalWorkMutation = useCallback(
+    (updated: Work) => {
+      const matches = matchesSectionFilters(
+        updated,
+        params.filters,
+        debouncedSearch
+      );
+
+      if (params.viewMode === "today") {
+        setSections((prev) => upsertIntoSections(prev, updated, matches));
+        return;
+      }
+
+      const matchesViewDate =
+        params.viewMode === "date"
+          ? updated.todoDate === activeSelectedDate
+          : !params.filters.dateFilter ||
+            updated.todoDate === params.filters.dateFilter;
+
+      setWorks((prev) => {
+        const without = prev.filter((item) => item.id !== updated.id);
+        const nextList =
+          matches && matchesViewDate ? [...without, updated] : without;
+        return sortWorksDeterministic(nextList, "desc");
+      });
+    },
+    [
+      activeSelectedDate,
+      debouncedSearch,
+      params.filters,
+      params.viewMode,
+    ]
+  );
 
   const addWork = useCallback(
     async (input: CreateWorkInput): Promise<Work> => {
       const created = await workService.create(input);
-      await fetchWorksWindow();
+      applyLocalWorkMutation(created);
       return created;
     },
-    [fetchWorksWindow]
+    [applyLocalWorkMutation]
   );
 
   const updateWork = useCallback(
     async (workId: string, input: CreateWorkInput): Promise<Work> => {
       const updated = await workService.update(workId, input);
-      setWorks((prev) =>
-        sortWorksDeterministic(
-          prev.map((item) => (item.id === workId ? updated : item))
-        )
-      );
+      applyLocalWorkMutation(updated);
       return updated;
     },
-    []
+    [applyLocalWorkMutation]
   );
 
   const completeWork = useCallback(
     async (workId: string): Promise<Work> => {
       const completed = await workService.complete(workId);
-      setWorks((prev) => {
-        const filtered =
-          params.filters.completionStatus &&
-          params.filters.completionStatus !== completed.completionStatus
-            ? prev.filter((item) => item.id !== workId)
-            : prev.map((item) => (item.id === workId ? completed : item));
-        return sortWorksDeterministic(filtered);
-      });
+      applyLocalWorkMutation(completed);
       return completed;
     },
-    [params.filters.completionStatus]
+    [applyLocalWorkMutation]
   );
 
   const updateWorkStatus = useCallback(
     async (workId: string, status: WorkStatus): Promise<Work> => {
       const updated = await workService.updateStatus(workId, status);
-      setWorks((prev) => {
-        const filtered =
-          params.filters.status && params.filters.status !== updated.status
-            ? prev.filter((item) => item.id !== workId)
-            : prev.map((item) => (item.id === workId ? updated : item));
-        return sortWorksDeterministic(filtered);
-      });
+      applyLocalWorkMutation(updated);
       return updated;
     },
-    [params.filters.status]
+    [applyLocalWorkMutation]
   );
 
-  const deleteWork = useCallback(async (workId: string): Promise<void> => {
-    await workService.remove(workId);
-    setWorks((prev) => prev.filter((item) => item.id !== workId));
-    setMeta((prev) => ({
-      ...prev,
-      total: Math.max(0, prev.total - 1),
-    }));
+  const deleteWork = useCallback(
+    async (workId: string): Promise<void> => {
+      await workService.remove(workId);
+      if (params.viewMode === "today") {
+        setSections((prev) => {
+          const removeBucket = (bucket: { items: Work[]; total: number }) => {
+            if (!bucket.items.some((i) => i.id === workId)) return bucket;
+            return {
+              items: bucket.items.filter((i) => i.id !== workId),
+              total: Math.max(0, bucket.total - 1),
+            };
+          };
+          return {
+            referenceDate: prev.referenceDate,
+            today: removeBucket(prev.today),
+            upcoming: removeBucket(prev.upcoming),
+            previous: removeBucket(prev.previous),
+          };
+        });
+        return;
+      }
+
+      setWorks((prev) => prev.filter((item) => item.id !== workId));
+      setMeta((prev) => ({
+        ...prev,
+        total: Math.max(0, prev.total - 1),
+      }));
+    },
+    [params.viewMode]
+  );
+
+  const loadMoreUpcoming = useCallback(() => {
+    setLoadingMoreSection("upcoming");
+    setUpcomingLimit((prev) => prev + SECTION_PAGE_SIZE);
   }, []);
 
+  const loadMorePrevious = useCallback(() => {
+    setLoadingMoreSection("previous");
+    setPreviousLimit((prev) => prev + SECTION_PAGE_SIZE);
+  }, []);
+
+  const effectiveWorks =
+    params.viewMode === "today" ? sections.today.items : works;
+  const effectiveMeta: PaginationMeta =
+    params.viewMode === "today"
+      ? {
+          page: 1,
+          limit: 100,
+          total: sections.today.total,
+          totalPages: 1,
+        }
+      : meta;
+
   return {
-    works,
+    works: effectiveWorks,
+    sections,
     companies,
-    meta,
+    meta: effectiveMeta,
     isLoaded,
     isLoadingMore,
+    loadingMoreSection,
     setIsLoadingMore,
-    hasMore: params.page < meta.totalPages,
+    hasMore: params.viewMode !== "today" && params.page < meta.totalPages,
     error,
     reloadWorks: fetchWorksWindow,
     reloadCompanies: loadCompanies,
+    loadMoreUpcoming,
+    loadMorePrevious,
     addWork,
     updateWork,
     completeWork,

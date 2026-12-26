@@ -226,10 +226,10 @@ export function WorkFilters({
             </div>
             <input
               type="search"
-              aria-label="Search works by company name or description"
+              aria-label="Search works by title, company name, or description"
               value={filters.search}
               onChange={(e) => onChangeFilters({ search: e.target.value })}
-              placeholder="Search company or work description..."
+              placeholder="Search work title, company, or description..."
               className="block h-9.5 w-full rounded-md border border-slate-300 bg-white pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 transition-colors hover:border-slate-400 focus:outline-2 focus:outline-offset-0 focus:outline-[#0284c7]"
             />
           </div>

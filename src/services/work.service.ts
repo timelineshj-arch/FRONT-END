@@ -9,6 +9,13 @@ import {
   WorkStatus,
 } from "@/types/work";
 
+export interface WorksSectionsResponse {
+  referenceDate: string;
+  today: { items: Work[]; total: number };
+  upcoming: { items: Work[]; total: number };
+  previous: { items: Work[]; total: number };
+}
+
 export const workService = {
   async list(params: {
     viewMode: DateViewMode;
@@ -28,6 +35,22 @@ export const workService = {
       items: res.data.data,
       meta: res.data.meta!,
     };
+  },
+
+  async listSections(params: {
+    search?: string;
+    companyId?: string;
+    completionStatus?: CompletionStatus | "";
+    status?: WorkStatus | "";
+    todayLimit?: number;
+    upcomingLimit?: number;
+    previousLimit?: number;
+  }): Promise<WorksSectionsResponse> {
+    const res = await api.get<ApiEnvelope<WorksSectionsResponse>>(
+      "/works/sections",
+      { params }
+    );
+    return res.data.data;
   },
 
   async getById(id: string): Promise<Work & { history: WorkHistoryItem[] }> {

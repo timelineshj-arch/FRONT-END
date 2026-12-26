@@ -74,7 +74,7 @@ function DashboardSkeleton({
             rows={5}
             columns={[
               { header: "Company", widthClass: "w-36" },
-              { header: "Description", widthClass: "w-64" },
+              { header: "Work Title", widthClass: "w-64" },
               { header: "Todo Date", widthClass: "w-24" },
               { header: "Completion", pill: true, widthClass: "w-20" },
               { header: "Status", pill: true, widthClass: "w-24" },
@@ -384,7 +384,7 @@ export default function DashboardPage() {
                       <thead>
                         <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                           <th className="px-4 py-2.5">Company</th>
-                          <th className="px-4 py-2.5">Description</th>
+                          <th className="px-4 py-2.5">Work Title</th>
                           <th className="px-4 py-2.5 whitespace-nowrap">
                             Todo Date
                           </th>
@@ -402,8 +402,13 @@ export default function DashboardPage() {
                             <td className="px-4 py-3 font-medium text-slate-900">
                               {work.companyName}
                             </td>
-                            <td className="px-4 py-3 text-slate-600 max-w-md truncate">
-                              {work.description}
+                            <td className="px-4 py-3 text-slate-700 max-w-md truncate">
+                              <Link
+                                href={`/works/${work.id}`}
+                                className="hover:text-[#0284c7] hover:underline"
+                              >
+                                {work.title || work.description}
+                              </Link>
                             </td>
                             <td className="px-4 py-3 whitespace-nowrap text-slate-700">
                               {formatDisplayDate(work.todoDate)}

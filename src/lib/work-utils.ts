@@ -184,6 +184,12 @@ export function validateCreateWorkInput(
     errors.companyId = "Please select a registered company.";
   }
 
+  if (!input.title.trim()) {
+    errors.title = "Work title is required.";
+  } else if (input.title.trim().length > 250) {
+    errors.title = "Work title must be at most 250 characters.";
+  }
+
   if (!input.description.trim()) {
     errors.description = "Work description is required.";
   }
@@ -216,6 +222,7 @@ export function createNewWork(input: CreateWorkInput): Work {
     id: generateWorkId(),
     companyId: input.companyId,
     companyName: "",
+    title: input.title.trim(),
     description: input.description.trim(),
     todoDate: input.todoDate.trim(),
     completionStatus: "pending",

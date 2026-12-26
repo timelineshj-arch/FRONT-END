@@ -11,6 +11,7 @@ export interface Work {
   legacyClientId?: string | null;
   companyId: string;
   companyName: string;
+  title: string | null;
   description: string;
   /** Local calendar date in YYYY-MM-DD format */
   todoDate: string;
@@ -33,10 +34,15 @@ export interface WorkHistoryItem {
   action:
     | "CREATED"
     | "UPDATED"
+    | "TITLE_UPDATED"
+    | "DESCRIPTION_UPDATED"
+    | "COMPANY_CHANGED"
+    | "DATE_CHANGED"
     | "COMPLETED"
     | "STATUS_CHANGED"
     | "DELETED"
     | "MIGRATED";
+  actionDescription: string;
   oldValues: Record<string, unknown> | null;
   newValues: Record<string, unknown> | null;
   performedByAdminId: string | null;
@@ -49,6 +55,7 @@ export interface WorkHistoryItem {
 
 export interface CreateWorkInput {
   companyId: string;
+  title: string;
   description: string;
   todoDate: string;
 }
@@ -67,6 +74,7 @@ export interface WorkFilterState {
 export interface ValidationErrors {
   companyId?: string;
   companyName?: string;
+  title?: string;
   description?: string;
   todoDate?: string;
 }

@@ -8,19 +8,18 @@ import React, {
   useState,
   useSyncExternalStore,
 } from "react";
-import { AlertTriangle, History, Plus, UploadCloud, X } from "lucide-react";
+import { AlertTriangle, Plus, UploadCloud } from "lucide-react";
 import {
   CreateWorkInput,
   DateViewMode,
   ToastMessage,
   Work,
   WorkFilterState,
-  WorkHistoryItem,
   WorkStatus,
 } from "@/types/work";
 import { useAuth } from "@/context/AuthContext";
 import { useWorks } from "@/hooks/useWorks";
-import { formatCreatedDateTime, formatDisplayDate, getTodayLocalDate } from "@/lib/date-utils";
+import { formatDisplayDate, getTodayLocalDate } from "@/lib/date-utils";
 import {
   requiresTransitionConfirmation,
   WORK_STATUS_META,
@@ -39,7 +38,6 @@ import { AddWorkModal } from "@/components/works/AddWorkModal";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ToastContainer } from "@/components/ui/ToastContainer";
 import { Button } from "@/components/ui/Button";
-import { Skeleton } from "@/components/ui/Skeleton";
 
 const INITIAL_FILTERS: WorkFilterState = {
   search: "",
@@ -72,17 +70,16 @@ export default function WorksPage() {
   const canDeleteWork = can("works.delete");
   const canCreateCompany = can("companies.create");
 
-  const [viewMode, setViewMode] = useState<DateViewMode>("all");
+  const [viewMode, setViewMode] = useState<DateViewMode>("today");
   const [selectedDate, setSelectedDate] = useState<string>("");
   const [filters, setFilters] = useState<WorkFilterState>(INITIAL_FILTERS);
   const [page, setPage] = useState(1);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
-  const todayDate = useMemo(
+  const localTodayDate = useMemo(
     () => (isClient ? getTodayLocalDate() : ""),
     [isClient]
   );
-  const effectiveSelectedDate = selectedDate || todayDate;
 
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [editingWork, setEditingWork] = useState<Work | null>(null);
@@ -96,10 +93,6 @@ export default function WorksPage() {
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const actionLockRef = useRef(false);
 
-  const [historyWork, setHistoryWork] = useState<Work | null>(null);
-  const [historyItems, setHistoryItems] = useState<WorkHistoryItem[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
-
   const [legacyDismissed, setLegacyDismissed] = useState(false);
   const [migratingLegacy, setMigratingLegacy] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -111,15 +104,19 @@ export default function WorksPage() {
 
   const {
     works,
+    sections,
     companies,
     meta,
     isLoaded,
     isLoadingMore,
+    loadingMoreSection,
     setIsLoadingMore,
     hasMore,
     error,
     reloadWorks,
     reloadCompanies,
+    loadMoreUpcoming,
+    loadMorePrevious,
     addWork,
     updateWork,
     completeWork,
@@ -127,21 +124,31 @@ export default function WorksPage() {
     deleteWork,
   } = useWorks({
     viewMode,
-    selectedDate: effectiveSelectedDate,
+    selectedDate: selectedDate || localTodayDate,
     filters,
     page,
     enabled: Boolean(admin) && canViewWorks,
   });
 
+  const todayDate = sections.referenceDate || localTodayDate;
+  const effectiveSelectedDate = selectedDate || todayDate;
+
   const handleLoadMore = useCallback(() => {
-    if (!hasMore || isLoadingMore || !isLoaded) return;
+    if (viewMode === "today" || !hasMore || isLoadingMore || !isLoaded) return;
     setIsLoadingMore(true);
     setPage((prev) => prev + 1);
-  }, [hasMore, isLoaded, isLoadingMore, setIsLoadingMore]);
+  }, [hasMore, isLoaded, isLoadingMore, setIsLoadingMore, viewMode]);
 
   useEffect(() => {
     const sentinel = loadMoreSentinelRef.current;
-    if (!sentinel || !hasMore || isLoadingMore || !isLoaded) return;
+    if (
+      viewMode !== "all" ||
+      !sentinel ||
+      !hasMore ||
+      isLoadingMore ||
+      !isLoaded
+    )
+      return;
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -153,7 +160,7 @@ export default function WorksPage() {
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [handleLoadMore, hasMore, isLoaded, isLoadingMore]);
+  }, [handleLoadMore, hasMore, isLoaded, isLoadingMore, viewMode]);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((item) => item.id !== id));
@@ -355,26 +362,6 @@ export default function WorksPage() {
     }
   }, [deleteWork, deletingWork, pushToast]);
 
-  const handleOpenHistory = useCallback(
-    async (work: Work) => {
-      setHistoryWork(work);
-      setHistoryLoading(true);
-      try {
-        const items = await workService.getHistory(work.id);
-        setHistoryItems(items);
-      } catch (err) {
-        pushToast({
-          type: "error",
-          title: "Failed to load work history",
-          description: getApiErrorMessage(err),
-        });
-      } finally {
-        setHistoryLoading(false);
-      }
-    },
-    [pushToast]
-  );
-
   const handleMigrateLegacy = async () => {
     if (legacyWorks.length === 0) return;
     setMigratingLegacy(true);
@@ -486,6 +473,13 @@ export default function WorksPage() {
         <WorkList
           works={works}
           totalWorksCount={meta.total}
+          upcomingWorks={sections.upcoming.items}
+          upcomingTotal={sections.upcoming.total}
+          previousWorks={sections.previous.items}
+          previousTotal={sections.previous.total}
+          loadingMoreSection={loadingMoreSection}
+          onLoadMoreUpcoming={loadMoreUpcoming}
+          onLoadMorePrevious={loadMorePrevious}
           isLoaded={isLoaded}
           isLoadingMore={isLoadingMore}
           hasMore={hasMore}
@@ -507,7 +501,6 @@ export default function WorksPage() {
             }
           }}
           onSelectNextStatus={handleSelectNextStatus}
-          onViewHistory={(work) => void handleOpenHistory(work)}
           onEditWork={(work) => {
             setEditingWork(work);
             setAddModalOpen(true);
@@ -615,7 +608,7 @@ export default function WorksPage() {
         title="Archive Work"
         description={
           deletingWork
-            ? `Are you sure you want to archive this work for "${deletingWork.companyName}"? Audit history will be preserved.`
+            ? `Are you sure you want to archive "${deletingWork.title || deletingWork.companyName}"? Audit history will be preserved.`
             : ""
         }
         confirmLabel="Archive Work"
@@ -631,119 +624,6 @@ export default function WorksPage() {
           }
         }}
       />
-
-      {/* Work History Modal */}
-      {historyWork && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div
-            className="fixed inset-0"
-            onClick={() => setHistoryWork(null)}
-            aria-hidden="true"
-          />
-          <div className="relative z-10 flex max-h-[85vh] w-full max-w-lg flex-col rounded-md border border-slate-200 bg-white shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-              <div className="flex items-center gap-2">
-                <History className="h-4 w-4 text-[#0f2440]" />
-                <div>
-                  <h2 className="text-sm font-semibold text-slate-900">
-                    Work Audit History
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    {historyWork.companyName}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setHistoryWork(null)}
-                className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="overflow-y-auto p-5 space-y-3">
-              <div className="rounded border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600 space-y-1">
-                <div>
-                  <strong>Created By:</strong> {historyWork.created_by} (
-                  {formatCreatedDateTime(historyWork.created_date)})
-                </div>
-                <div>
-                  <strong>Latest Updated By:</strong>{" "}
-                  {historyWork.latest_updated_by} (
-                  {formatCreatedDateTime(historyWork.updated_date)})
-                </div>
-                {historyWork.completed_by && (
-                  <div>
-                    <strong>Completed By:</strong> {historyWork.completed_by}{" "}
-                    {historyWork.completedAt
-                      ? `(${formatCreatedDateTime(historyWork.completedAt)})`
-                      : ""}
-                  </div>
-                )}
-              </div>
-
-              {historyLoading ? (
-                <ul
-                  className="space-y-2"
-                  aria-busy="true"
-                  aria-label="Loading work history"
-                >
-                  {Array.from({ length: 3 }).map((_, i) => (
-                    <li
-                      key={i}
-                      className="rounded border border-slate-200 p-3 space-y-2"
-                    >
-                      <div className="flex items-center justify-between">
-                        <Skeleton className="h-3.5 w-28" />
-                        <Skeleton className="h-3 w-32" />
-                      </div>
-                      <Skeleton className="h-3 w-44" />
-                      <Skeleton className="h-3 w-64 max-w-full" />
-                    </li>
-                  ))}
-                </ul>
-              ) : historyItems.length === 0 ? (
-                <p className="text-xs text-slate-500">No history events yet.</p>
-              ) : (
-                <ul className="space-y-2">
-                  {historyItems.map((h) => (
-                    <li
-                      key={h.id}
-                      className="rounded border border-slate-200 p-3 text-xs"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-[#0f2440]">
-                          {h.action}
-                        </span>
-                        <span className="text-slate-400">
-                          {formatCreatedDateTime(h.created_date)}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-slate-600">
-                        By {h.performedByEmail}
-                      </p>
-                      {h.oldValues && (
-                        <p className="mt-1 text-[11px] text-slate-500">
-                          Previous: {JSON.stringify(h.oldValues)}
-                        </p>
-                      )}
-                      {h.newValues && (
-                        <p className="mt-0.5 text-[11px] text-slate-700">
-                          Updated: {JSON.stringify(h.newValues)}
-                        </p>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </AppShell>

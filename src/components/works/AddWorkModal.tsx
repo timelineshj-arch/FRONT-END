@@ -59,6 +59,7 @@ function AddWorkModalContent({
   const [companyId, setCompanyId] = useState(editingWork?.companyId ?? "");
   const [companySearch, setCompanySearch] = useState("");
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [title, setTitle] = useState(editingWork?.title ?? "");
   const [description, setDescription] = useState(
     editingWork?.description ?? ""
   );
@@ -117,6 +118,7 @@ function AddWorkModalContent({
 
     const input: CreateWorkInput = {
       companyId,
+      title,
       description,
       todoDate,
     };
@@ -139,6 +141,9 @@ function AddWorkModalContent({
       if (parsed.fieldErrors.companyId) {
         mappedErrors.companyId = parsed.fieldErrors.companyId;
       }
+      if (parsed.fieldErrors.title) {
+        mappedErrors.title = parsed.fieldErrors.title;
+      }
       if (parsed.fieldErrors.description) {
         mappedErrors.description = parsed.fieldErrors.description;
       }
@@ -148,6 +153,7 @@ function AddWorkModalContent({
       setErrors(mappedErrors);
       const unmapped = pickUnmappedErrors(parsed.fieldErrors, [
         "companyId",
+        "title",
         "description",
         "todoDate",
       ]);
@@ -306,7 +312,42 @@ function AddWorkModalContent({
               )}
             </div>
 
-            {/* 2. Work Description */}
+            {/* 2. Work Title */}
+            <div>
+              <label
+                htmlFor="work-title"
+                className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-700"
+              >
+                Work Title
+                <span className="ml-0.5 text-rose-600" aria-hidden="true">
+                  *
+                </span>
+              </label>
+              <input
+                id="work-title"
+                type="text"
+                maxLength={250}
+                value={title}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  if (errors.title) {
+                    setErrors((prev) => ({ ...prev, title: undefined }));
+                  }
+                }}
+                placeholder="e.g. Trade Licence Renewal Submission"
+                aria-invalid={Boolean(errors.title)}
+                className={`block w-full rounded-md border bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-2 focus:outline-offset-0 focus:outline-[#0284c7] ${
+                  errors.title
+                    ? "border-rose-500 focus:outline-rose-500"
+                    : "border-slate-300 hover:border-slate-400"
+                }`}
+              />
+              {errors.title && (
+                <p className="mt-1 text-xs text-rose-600">{errors.title}</p>
+              )}
+            </div>
+
+            {/* 3. Work Description */}
             <div>
               <label
                 htmlFor="work-description"
