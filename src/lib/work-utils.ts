@@ -180,8 +180,17 @@ export function validateCreateWorkInput(
 ): ValidationErrors {
   const errors: ValidationErrors = {};
 
-  if (!input.companyId.trim()) {
-    errors.companyId = "Please select a registered company.";
+  if (input.companyId === null) {
+    const customName = (input.customCompanyName ?? "").trim();
+    if (!customName) {
+      errors.customCompanyName =
+        "Please enter a company name or individual's name.";
+    } else if (customName.length > 250) {
+      errors.customCompanyName =
+        "Company or individual name must be at most 250 characters.";
+    }
+  } else if (!input.companyId.trim()) {
+    errors.companyId = "Please select a company or choose Other.";
   }
 
   if (!input.title.trim()) {
@@ -218,10 +227,12 @@ export function generateWorkId(): string {
  */
 export function createNewWork(input: CreateWorkInput): Work {
   const now = new Date().toISOString();
+  const customCompanyName = input.customCompanyName?.trim() || null;
   return {
     id: generateWorkId(),
     companyId: input.companyId,
-    companyName: "",
+    customCompanyName,
+    companyName: customCompanyName ?? "",
     title: input.title.trim(),
     description: input.description.trim(),
     todoDate: input.todoDate.trim(),

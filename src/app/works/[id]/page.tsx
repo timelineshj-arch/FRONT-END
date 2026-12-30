@@ -425,7 +425,7 @@ export default function WorkDetailsPage() {
                   </p>
                   <div className="mt-1 flex items-center gap-1.5 text-sm font-medium text-slate-900">
                     <Building2 className="h-3.5 w-3.5 text-slate-400" />
-                    {can("companies.view") ? (
+                    {work.companyId && can("companies.view") ? (
                       <Link
                         href={`/companies/${work.companyId}`}
                         className="text-[#0284c7] hover:underline"

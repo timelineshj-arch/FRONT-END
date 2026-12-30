@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Building2, ChevronDown, Plus, Search, X } from "lucide-react";
+import { Building2, ChevronDown, Plus, Search, User, X } from "lucide-react";
 import { CreateWorkInput, ValidationErrors, Work } from "@/types/work";
 import { CompanyOption } from "@/types/system";
 import { validateCreateWorkInput } from "@/lib/work-utils";
@@ -56,7 +56,14 @@ function AddWorkModalContent({
   onSaveWork,
 }: Omit<AddWorkModalProps, "open">) {
   const isEdit = Boolean(editingWork);
+  const initialIsOther = Boolean(editingWork && !editingWork.companyId);
   const [companyId, setCompanyId] = useState(editingWork?.companyId ?? "");
+  const [isOther, setIsOther] = useState(initialIsOther);
+  const [customCompanyName, setCustomCompanyName] = useState(
+    initialIsOther
+      ? (editingWork?.customCompanyName ?? editingWork?.companyName ?? "")
+      : ""
+  );
   const [companySearch, setCompanySearch] = useState("");
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [title, setTitle] = useState(editingWork?.title ?? "");
@@ -117,7 +124,8 @@ function AddWorkModalContent({
     if (submitLockRef.current || isSubmitting) return;
 
     const input: CreateWorkInput = {
-      companyId,
+      companyId: isOther ? null : companyId,
+      customCompanyName: isOther ? customCompanyName.trim() : null,
       title,
       description,
       todoDate,
@@ -141,6 +149,9 @@ function AddWorkModalContent({
       if (parsed.fieldErrors.companyId) {
         mappedErrors.companyId = parsed.fieldErrors.companyId;
       }
+      if (parsed.fieldErrors.customCompanyName) {
+        mappedErrors.customCompanyName = parsed.fieldErrors.customCompanyName;
+      }
       if (parsed.fieldErrors.title) {
         mappedErrors.title = parsed.fieldErrors.title;
       }
@@ -153,6 +164,7 @@ function AddWorkModalContent({
       setErrors(mappedErrors);
       const unmapped = pickUnmappedErrors(parsed.fieldErrors, [
         "companyId",
+        "customCompanyName",
         "title",
         "description",
         "todoDate",
@@ -188,7 +200,8 @@ function AddWorkModalContent({
               {isEdit ? "Edit Work" : "Add New Work"}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Select a registered company and assign a target to-do date.
+              Select a registered company or choose Other, and assign a target
+              to-do date.
             </p>
           </div>
           <button
@@ -229,15 +242,23 @@ function AddWorkModalContent({
                 aria-expanded={dropdownOpen}
               >
                 <span className="flex items-center gap-2 min-w-0">
-                  <Building2 className="h-4 w-4 shrink-0 text-slate-400" />
+                  {isOther ? (
+                    <User className="h-4 w-4 shrink-0 text-slate-400" />
+                  ) : (
+                    <Building2 className="h-4 w-4 shrink-0 text-slate-400" />
+                  )}
                   <span
                     className={`truncate ${
-                      selectedCompany ? "text-slate-900" : "text-slate-400"
+                      isOther || selectedCompany
+                        ? "text-slate-900"
+                        : "text-slate-400"
                     }`}
                   >
-                    {selectedCompany
-                      ? selectedCompany.name
-                      : "Select a registered company..."}
+                    {isOther
+                      ? "Other"
+                      : selectedCompany
+                        ? selectedCompany.name
+                        : "Select a company or Other..."}
                   </span>
                 </span>
                 <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
@@ -262,8 +283,8 @@ function AddWorkModalContent({
                   {filteredCompanies.length === 0 ? (
                     <div className="p-3 text-center text-xs text-slate-600 space-y-2">
                       <p>
-                        Company not found. Please add the company in Company
-                        Management first.
+                        No matching registered company found. Add it in Company
+                        Management or select Other below.
                       </p>
                       {canCreateCompany && (
                         <Link href="/companies" onClick={onClose}>
@@ -281,18 +302,20 @@ function AddWorkModalContent({
                           <button
                             type="button"
                             onClick={() => {
+                              setIsOther(false);
                               setCompanyId(c.id);
                               setDropdownOpen(false);
                               setCompanySearch("");
-                              if (errors.companyId) {
+                              if (errors.companyId || errors.customCompanyName) {
                                 setErrors((prev) => ({
                                   ...prev,
                                   companyId: undefined,
+                                  customCompanyName: undefined,
                                 }));
                               }
                             }}
                             className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm cursor-pointer ${
-                              c.id === companyId
+                              !isOther && c.id === companyId
                                 ? "bg-slate-100 font-medium text-[#0f2440]"
                                 : "text-slate-700 hover:bg-slate-50"
                             }`}
@@ -304,6 +327,35 @@ function AddWorkModalContent({
                       ))}
                     </ul>
                   )}
+
+                  <div className="border-t border-slate-200 p-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsOther(true);
+                        setCompanyId("");
+                        setDropdownOpen(false);
+                        setCompanySearch("");
+                        if (errors.companyId) {
+                          setErrors((prev) => ({
+                            ...prev,
+                            companyId: undefined,
+                          }));
+                        }
+                      }}
+                      className={`flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-sm cursor-pointer ${
+                        isOther
+                          ? "bg-slate-100 font-medium text-[#0f2440]"
+                          : "text-slate-700 hover:bg-slate-50"
+                      }`}
+                    >
+                      <User className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      <span>Other</span>
+                      <span className="truncate text-xs text-slate-400">
+                        (Unregistered company or individual)
+                      </span>
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -311,6 +363,47 @@ function AddWorkModalContent({
                 <p className="mt-1 text-xs text-rose-600">{errors.companyId}</p>
               )}
             </div>
+
+            {isOther && (
+              <div>
+                <label
+                  htmlFor="work-custom-company-name"
+                  className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-700"
+                >
+                  Company or Individual Name
+                  <span className="ml-0.5 text-rose-600" aria-hidden="true">
+                    *
+                  </span>
+                </label>
+                <input
+                  id="work-custom-company-name"
+                  type="text"
+                  maxLength={250}
+                  value={customCompanyName}
+                  onChange={(e) => {
+                    setCustomCompanyName(e.target.value);
+                    if (errors.customCompanyName) {
+                      setErrors((prev) => ({
+                        ...prev,
+                        customCompanyName: undefined,
+                      }));
+                    }
+                  }}
+                  placeholder="Enter company name or individual's name..."
+                  aria-invalid={Boolean(errors.customCompanyName)}
+                  className={`block w-full rounded-md border bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-2 focus:outline-offset-0 focus:outline-[#0284c7] ${
+                    errors.customCompanyName
+                      ? "border-rose-500 focus:outline-rose-500"
+                      : "border-slate-300 hover:border-slate-400"
+                  }`}
+                />
+                {errors.customCompanyName && (
+                  <p className="mt-1 text-xs text-rose-600">
+                    {errors.customCompanyName}
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* 2. Work Title */}
             <div>

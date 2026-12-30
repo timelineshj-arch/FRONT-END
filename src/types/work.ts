@@ -9,7 +9,8 @@ export type WorkStatus =
 export interface Work {
   id: string;
   legacyClientId?: string | null;
-  companyId: string;
+  companyId: string | null;
+  customCompanyName?: string | null;
   companyName: string;
   title: string | null;
   description: string;
@@ -54,7 +55,8 @@ export interface WorkHistoryItem {
 }
 
 export interface CreateWorkInput {
-  companyId: string;
+  companyId: string | null;
+  customCompanyName?: string | null;
   title: string;
   description: string;
   todoDate: string;
@@ -73,6 +75,7 @@ export interface WorkFilterState {
 
 export interface ValidationErrors {
   companyId?: string;
+  customCompanyName?: string;
   companyName?: string;
   title?: string;
   description?: string;
